@@ -357,6 +357,18 @@ describe('a connector\'s writes (step-up gated)', () => {
     await waitFor(() => expect(api.updatePipelineRunner).toHaveBeenCalledWith('r1', { shareWithTeams: true }, 'tok'));
   });
 
+  it('changing sharing keeps a rename being typed', async () => {
+    api.getPipelineRunners.mockResolvedValue(ok(dto({ own: [runner({ shareWithTeams: true })] })));
+    renderPage();
+    const row = await open();
+    fireEvent.click(within(row).getByRole('button', { name: 'Rename' }));
+    fireEvent.change(within(screen.getByRole('form', { name: 'Rename Production' })).getByLabelText('Name'), { target: { value: 'prod-us' } });
+    fireEvent.click(within(row).getByRole('switch'));
+    confirmStepUp();
+    await waitFor(() => expect(api.getPipelineRunners).toHaveBeenCalledTimes(2));
+    expect(within(screen.getByRole('form', { name: 'Rename Production' })).getByLabelText('Name')).toHaveValue('prod-us');
+  });
+
   it('turning sharing OFF narrows: no checkbox, straight to the step-up', async () => {
     api.getPipelineRunners.mockResolvedValue(ok(dto({ own: [runner({ shareWithTeams: true })] })));
     renderPage();

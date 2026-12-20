@@ -198,36 +198,68 @@ export const FEATURE_GATES: Record<FeatureFlag, FeatureGateSpec> = {
   },
 };
 
+interface FeatureUpsell {
+  /** Where the viewer can actually acquire the entitlement. */
+  href: (flag: FeatureFlag) => string;
+  /** Link text, matching where `href` goes. */
+  cta: string;
+  /** The clause that FOLLOWS the link. */
+  trailer: string;
+  /** What the lock says instead of the link to a viewer who can't open it. */
+  advice: string;
+}
+
 /**
- * Deep link to the place a viewer can actually acquire the entitlement, which
- * depends on {@link FeatureGateSpec.acquiredVia}: the add-on card for a bundle
- * feature (`?highlight=` scrolls to it), the Plans tab for a tier feature. The
- * distinction matters — highlighting an add-on that doesn't exist silently
- * degrades to "here is the add-on grid, good luck".
- *
- * Only offer it to a viewer who can OPEN that page — see {@link featureUpsellAdvice}.
+ * What a lock says and links to, per way of acquiring the feature. Highlighting
+ * an add-on that doesn't exist silently degrades to "here is the add-on grid,
+ * good luck", so only a bundle feature links to its add-on card.
+ */
+const FEATURE_UPSELLS: Record<FeatureAcquisition, FeatureUpsell> = {
+  bundle: {
+    // `?highlight=` scrolls to the add-on's card.
+    href: (flag) => billingHref({ highlight: flag }),
+    cta: 'See it in Billing',
+    trailer: ' to add it to your plan.',
+    advice: 'Ask an organization owner or admin to add it to your plan.',
+  },
+  // Acquired by changing plan, so "add it to your plan" would be a lie. Which
+  // plan it starts at is said BEFORE the link (see FeatureLock), so a viewer who
+  // can't open billing still learns it; the trailer just ends the sentence.
+  tier: {
+    href: () => USAGE_PLANS_HREF,
+    cta: 'Compare plans',
+    trailer: '.',
+    advice: 'Ask an organization owner or admin about upgrading the plan.',
+  },
+  // Nobody in the org can add it.
+  operator: {
+    href: () => MESSAGES_HREF,
+    cta: 'Contact your platform operator',
+    trailer: ' to have it enabled.',
+    advice: 'Ask your platform operator to enable it for your organization.',
+  },
+};
+
+function upsellFor(flag: FeatureFlag): FeatureUpsell {
+  return FEATURE_UPSELLS[FEATURE_GATES[flag].acquiredVia];
+}
+
+/**
+ * Deep link to the place a viewer can acquire the entitlement. Only offer it to
+ * a viewer who can OPEN that page — see {@link featureUpsellAdvice}.
  */
 export function featureUpsellHref(flag: FeatureFlag): string {
-  if (FEATURE_GATES[flag].acquiredVia === 'operator') return MESSAGES_HREF;
-  return FEATURE_GATES[flag].acquiredVia === 'tier' ? USAGE_PLANS_HREF : billingHref({ highlight: flag });
+  return upsellFor(flag).href(flag);
 }
 
 /** Link text for the upsell CTA, matching where {@link featureUpsellHref} goes. */
 export function featureUpsellCta(flag: FeatureFlag): string {
-  if (FEATURE_GATES[flag].acquiredVia === 'operator') return 'Contact your platform operator';
-  return FEATURE_GATES[flag].acquiredVia === 'tier' ? 'Compare plans' : 'See it in Billing';
+  return upsellFor(flag).cta;
 }
 
-/**
- * The clause that FOLLOWS the CTA link. A tier feature is acquired by changing
- * plan, so "add it to your plan" would be a lie — there is nothing to add. Which
- * plan it starts at is said BEFORE the link instead (see {@link FeatureLock}), so
- * that a viewer who can't open billing still learns it; the trailer just ends the
- * sentence rather than repeating it.
- */
+/** The clause that FOLLOWS the CTA link. */
 export function featureUpsellTrailer(flag: FeatureFlag): string {
-  if (FEATURE_GATES[flag].acquiredVia === 'operator') return ' to have it enabled.';
-  return FEATURE_GATES[flag].acquiredVia === 'tier' ? '.' : ' to add it to your plan.';
+  return upsellFor(flag).trailer;
 }
 
 /**
@@ -237,16 +269,6 @@ export function featureUpsellTrailer(flag: FeatureFlag): string {
  * them there anyway swaps the upsell for a full-screen AccessDenied — a worse
  * dead end than the lock they just clicked.
  */
-const FEATURE_UPSELL_ADVICE = 'Ask an organization owner or admin to add it to your plan.';
-
-/** The same advice for a TIER feature, where there is nothing to "add". */
-const FEATURE_UPGRADE_ADVICE = 'Ask an organization owner or admin about upgrading the plan.';
-
-/** The advice line for an operator-granted flag (nobody in the org can add it). */
-const FEATURE_OPERATOR_ADVICE = 'Ask your platform operator to enable it for your organization.';
-
-/** Whichever of the advice lines fits how this flag is acquired. */
 export function featureUpsellAdvice(flag: FeatureFlag): string {
-  if (FEATURE_GATES[flag].acquiredVia === 'operator') return FEATURE_OPERATOR_ADVICE;
-  return FEATURE_GATES[flag].acquiredVia === 'tier' ? FEATURE_UPGRADE_ADVICE : FEATURE_UPSELL_ADVICE;
+  return upsellFor(flag).advice;
 }

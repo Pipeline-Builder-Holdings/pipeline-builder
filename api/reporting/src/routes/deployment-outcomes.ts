@@ -1,12 +1,11 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { sendSuccess, sendBadRequest, sendError, ErrorCode, validateBody, audited, actorId, recordAudit } from '@pipeline-builder/api-core';
+import { sendSuccess, sendBadRequest, sendError, ErrorCode, validateBody, audited, actorId, recordAudit, orgRetentionWindowFromSettings, retentionOrgIdFor } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { reportingService } from '@pipeline-builder/pipeline-data';
 import { Router } from 'express';
 import { z } from 'zod';
-import { orgRetentionWindowFromSettings, retentionOrgIdFor } from '../helpers/retention-cap.js';
 
 /**
  * Post-deploy outcome markers. A user marks a deployment `failed`

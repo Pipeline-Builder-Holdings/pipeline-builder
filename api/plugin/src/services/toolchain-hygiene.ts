@@ -46,6 +46,17 @@ export const TOOLCHAIN_BEHIND_THRESHOLD = 3;
 /** Pipelines a notice names (the rest are counted). */
 const MAX_NAMED = 50;
 
+/** One line per pipeline: the first {@link MAX_NAMED} named, the rest counted. */
+function pipelineLines(
+  pipelines: ReadonlyArray<{ id: string; name?: string | null }>,
+  line: (p: { id: string; name?: string | null }) => string = (p) => `pipeline ${p.name ?? p.id}`,
+  moreSuffix = '',
+): string {
+  const lines = pipelines.slice(0, MAX_NAMED).map((p) => `  • ${line(p)}`);
+  if (pipelines.length > MAX_NAMED) lines.push(`  … and ${pipelines.length - MAX_NAMED} more${moreSuffix}`);
+  return lines.join('\n');
+}
+
 /** What happened. */
 export type ToolchainHygieneEvent =
   | { kind: 'yanked'; releaseVersion: string; reason?: string | null }
@@ -175,13 +186,11 @@ export function renderOrgDefaultNotice(event: ToolchainHygieneEvent, ctx: { rele
 
 /** The notice an org's pipeline writers get about pipelines PINNED to a release that has a security fix: only that org's pipelines. */
 export function renderPinnedFixedNotice(releaseVersion: string, fixedRelease: string, pipelines: readonly PinnedPipeline[]): { subject: string; text: string } {
-  const named = pipelines.slice(0, MAX_NAMED).map((p) => `  • pipeline ${p.name ?? p.id}`);
-  const more = pipelines.length > MAX_NAMED ? [`  … and ${pipelines.length - MAX_NAMED} more`] : [];
   return {
     subject: `Toolchain release ${releaseVersion}, pinned by your pipelines, has a security fix: ${fixedRelease}`,
     text: [
       `Toolchain release ${fixedRelease} is a security fix of ${releaseVersion}, which pipelines in your organization pin with toolchain.release. Its tool versions are unchanged.`,
-      `Your pipelines on ${releaseVersion}:\n${[...named, ...more].join('\n')}`,
+      `Your pipelines on ${releaseVersion}:\n${pipelineLines(pipelines)}`,
       `Change each pipeline's toolchain.release to ${fixedRelease}, or remove it to follow your organization's default.`,
     ].join('\n\n'),
   };
@@ -189,14 +198,12 @@ export function renderPinnedFixedNotice(releaseVersion: string, fixedRelease: st
 
 /** The notice an org's pipeline writers get about pipelines PINNED to a yanked release: only that org's pipelines. */
 export function renderPinnedNotice(releaseVersion: string, reason: string | null | undefined, pipelines: readonly PinnedPipeline[]): { subject: string; text: string } {
-  const named = pipelines.slice(0, MAX_NAMED).map((p) => `  • pipeline ${p.name ?? p.id}`);
-  const more = pipelines.length > MAX_NAMED ? [`  … and ${pipelines.length - MAX_NAMED} more`] : [];
   return {
     subject: `Toolchain release ${releaseVersion}, pinned by your pipelines, was yanked`,
     text: [
       `Toolchain release ${releaseVersion}, which pipelines in your organization pin with toolchain.release, was yanked${reason?.trim() ? `: ${reason.trim()}` : '.'}`,
       'Pinned pipelines keep resolving it, with a warning.',
-      `Your pipelines on it:\n${[...named, ...more].join('\n')}`,
+      `Your pipelines on it:\n${pipelineLines(pipelines)}`,
       "Change each pipeline's toolchain.release to an eligible release, or remove it to follow your organization's default.",
     ].join('\n\n'),
   };
@@ -316,13 +323,12 @@ export function renderCanaryNotice(releaseVersion: string, hasOrgDefault: boolea
 }
 
 export function renderRecoveryNotice(releaseVersion: string, pipelines: readonly RecoveryPipeline[]): { subject: string; text: string } {
-  const named = pipelines.slice(0, MAX_NAMED).map((p) => `  • ${p.name ?? p.id}:  pipeline-manager pipeline deploy --id ${p.id}`);
-  const more = pipelines.length > MAX_NAMED ? [`  … and ${pipelines.length - MAX_NAMED} more (the console lists them)`] : [];
+  const list = pipelineLines(pipelines, (p) => `${p.name ?? p.id}:  pipeline-manager pipeline deploy --id ${p.id}`, ' (the console lists them)');
   return {
     subject: `Action needed: re-deploy pipelines whose synth failed on toolchain ${releaseVersion}`,
     text: [
       `The synth step of these pipelines last failed on pipeline toolchain release ${releaseVersion}. A pipeline whose synth fails cannot update itself, so it stays on that release until it is re-deployed.`,
-      `Run this from a workstation for each one; it re-synthesizes against the current toolchain and deploys:\n${[...named, ...more].join('\n')}`,
+      `Run this from a workstation for each one; it re-synthesizes against the current toolchain and deploys:\n${list}`,
       "See \"My pipeline's synth step fails after a toolchain update\" in the pipeline-manager guide.",
     ].join('\n\n'),
   };

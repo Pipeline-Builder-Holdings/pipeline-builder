@@ -144,6 +144,15 @@ export function softDeleteRetentionMs(): number {
 }
 
 /**
+ * `column` equals `expected` at MILLISECOND precision. Postgres keeps
+ * microseconds (a `defaultNow()` insert); a client's copy of the timestamp (JSON,
+ * a JS Date) keeps milliseconds, so an exact compare would never match.
+ */
+export function updatedAtMatches(column: AnyColumn, expected: Date): SQL {
+  return sql`date_trunc('milliseconds', ${column}) = ${expected.toISOString()}::timestamptz`;
+}
+
+/**
  * Abstract CRUD service with multi-tenant access control and pagination.
  *
  * Subclasses bind to a specific Drizzle table by implementing `schema`,
@@ -787,7 +796,7 @@ export abstract class CrudService<
           updatedAt: new Date(),
           updatedBy: this.actor(userId),
         }))
-        .where(and(...conditions, ...(expected ? [this.updatedAtMatches(expected)] : [])))
+        .where(and(...conditions, ...(expected ? [updatedAtMatches(this.cols.updatedAt!, expected)] : [])))
         .returning().then(r => drizzleRows<TEntity>(r));
       if (rows[0]) {
         await this.onUpdateInTx(rows[0], tx, { userId: this.actor(userId), orgId, operation: 'update' });
@@ -823,15 +832,6 @@ export abstract class CrudService<
     const d = value instanceof Date ? value : new Date(value);
     if (Number.isNaN(d.getTime())) throw new ValidationError('expectedUpdatedAt must be a valid timestamp');
     return d;
-  }
-
-  /**
-   * `updated_at` equals `expected` at MILLISECOND precision. Postgres keeps
-   * microseconds (a `defaultNow()` insert), a client's copy of the timestamp
-   * (JSON, a JS Date) keeps milliseconds — an exact compare would always fail.
-   */
-  private updatedAtMatches(expected: Date): SQL {
-    return sql`date_trunc('milliseconds', ${this.cols.updatedAt!}) = ${expected.toISOString()}::timestamptz`;
   }
 
   /**

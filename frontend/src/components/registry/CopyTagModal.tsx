@@ -9,8 +9,10 @@ import { Input } from '@/components/ui/Input';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import api, { ApiError, ConflictError } from '@/lib/api';
 import { useMutation } from '@/hooks/useMutation';
+import { useIsDirty } from '@/hooks/useIsDirty';
 import { invalidateImageTags } from '@/hooks/useImageTags';
 import { useCopyToClipboard, type CopyState } from '@/hooks/useCopyToClipboard';
+import { isAppendOnlyRepo } from './append-only';
 
 interface CopyTagModalProps {
   sourceRepo: string;
@@ -70,6 +72,7 @@ export function CopyTagModal({
   const [targetRepo, setTargetRepo] = useState(defaultTargetRepo);
   const [targetRef, setTargetRef] = useState(sourceRef);
   const [confirmPhrase, setConfirmPhrase] = useState('');
+  const dirty = useIsDirty({ targetRepo, targetRef, confirmPhrase });
   // The digest conflict of the LAST submitted target. Any target edit drops it:
   // its Overwrite button must never resubmit against a target it was not shown for.
   const [conflict, setConflict] = useState<{ existing: string; requested: string } | null>(null);
@@ -107,7 +110,7 @@ export function CopyTagModal({
   // Autocomplete suggestions: dedup namespaces from loaded repos to help
   // operators type a common target prefix like `system/foo`.
   const suggestions = Array.from(new Set(knownRepos))
-    .filter((r) => r.toLowerCase().startsWith(targetRepo.trim().toLowerCase()) && r !== targetRepo.trim())
+    .filter((r) => r.toLowerCase().startsWith(targetRepo.trim().toLowerCase()) && r !== targetRepo.trim() && !isAppendOnlyRepo(r))
     .slice(0, 6);
 
   const copy = useMutation({
@@ -151,7 +154,31 @@ export function CopyTagModal({
   const submit = (overwrite: boolean) => copy.run(overwrite);
 
   return (
-    <Modal title="Copy tag" onClose={onClose} maxWidth="max-w-lg">
+    <Modal
+      title="Copy tag"
+      onClose={onClose}
+      maxWidth="max-w-lg"
+      dirty={dirty}
+      busy={submitting}
+      footer={(requestClose) => (
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" size="sm" onClick={requestClose} disabled={submitting}>
+            Cancel
+          </Button>
+          {!conflict && (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => submit(false)}
+              disabled={!canSubmit}
+              title={isPromotion && !promotionGatePassed ? `Type ${PROMOTE_CONFIRM_PHRASE} above to enable` : undefined}
+            >
+              {submitting ? 'Copying…' : isPromotion ? 'Promote' : 'Copy'}
+            </Button>
+          )}
+        </div>
+      )}
+    >
       <div className="space-y-4">
         <div>
           <div className="text-xs font-medium text-fg-muted mb-1">Source</div>
@@ -251,23 +278,6 @@ export function CopyTagModal({
           <Button variant="link" onClick={() => { void copyShareLink(shareLink); }}>
             {SHARE_COPY_LABEL[shareCopyState]}
           </Button>
-        </div>
-
-        <div className="flex justify-end gap-2 pt-2">
-          <Button variant="secondary" size="sm" onClick={onClose} disabled={submitting}>
-            Cancel
-          </Button>
-          {!conflict && (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => submit(false)}
-              disabled={!canSubmit}
-              title={isPromotion && !promotionGatePassed ? `Type ${PROMOTE_CONFIRM_PHRASE} above to enable` : undefined}
-            >
-              {submitting ? 'Copying…' : isPromotion ? 'Promote' : 'Copy'}
-            </Button>
-          )}
         </div>
       </div>
     </Modal>

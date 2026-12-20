@@ -13,6 +13,7 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+import { StepUpRequiredError } from '../src/lib/api/errors';
 import { FeatureOverridesEditor } from '../src/components/admin/FeatureOverridesEditor';
 
 const updateUserFeatures = jest.fn<AnyFn>();
@@ -142,5 +143,19 @@ describe('FeatureOverridesEditor', () => {
     await waitFor(() => {
       expect(screen.getByText('Invalid override')).toBeInTheDocument();
     });
+  });
+});
+
+describe('FeatureOverridesEditor: a save the global step-up dialog replayed', () => {
+  it('reports the save to the parent', async () => {
+    // Refused again (the token raced its expiry); the global dialog replays it.
+    const refusal = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    refusal.attachResume(Promise.resolve({ success: true }));
+    updateUserFeatures.mockRejectedValue(refusal);
+    const onSaved = jest.fn<AnyFn>();
+    render(<FeatureOverridesEditor userId="user-42" initial={{}} onSaved={onSaved} />);
+    fireEvent.change(screen.getByLabelText(/Override AI Generation/i), { target: { value: 'on' } });
+    await saveWithStepUp();
+    expect(onSaved).toHaveBeenCalledTimes(1);
   });
 });

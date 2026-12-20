@@ -106,14 +106,6 @@ export function restartPeriod(
 }
 
 /**
- * Whether `err` is Mongoose's optimistic-concurrency refusal: a `save()` of a
- * document marked with `increment()` whose `__v` moved since it was read.
- */
-export function isVersionConflict(err: unknown): boolean {
-  return (err as { name?: string } | null)?.name === 'VersionError';
-}
-
-/**
  * Create a billing event for audit logging.
  *
  * `actorId` is the id (JWT `sub`) of the user who initiated the change, threaded

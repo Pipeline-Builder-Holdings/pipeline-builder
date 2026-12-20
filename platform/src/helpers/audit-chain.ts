@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHmac, randomUUID } from 'crypto';
-import { createLogger, normalizeOrgId, scrubAwsIdentifiers, errorMessage, safeEqual, stableStringify } from '@pipeline-builder/api-core';
+import { createLogger, normalizeOrgId, scrubAwsIdentifiers, errorMessage, safeEqual, stableStringify, isDuplicateKeyError } from '@pipeline-builder/api-core';
 import { requireAuditChainHmacKey } from '../config/audit-chain-key.js';
 import { envLite } from '../config/env-lite.js';
 import AuditChainCheckpoint, { type AuditChainCheckpointDoc } from '../models/audit-chain-checkpoint.js';
@@ -10,7 +10,6 @@ import AuditChainHead from '../models/audit-chain-head.js';
 import AuditEvent, { type AuditEventDocument, type StoredAuditEvent } from '../models/audit-event.js';
 import { incCounter } from '../observability/metrics.js';
 import type { AuditCreateInput } from '../services/audit-service.js';
-import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 
 const logger = createLogger('audit-chain');
 
@@ -485,6 +484,19 @@ export interface VerifyOptions {
   /** Export interval in ms (for the staleness hint). */
   exportIntervalMs?: number;
   now?: Date;
+}
+
+/**
+ * Whether the chain still holds a published head: the event at its `seq` exists
+ * with the published hash, or a signed retention watermark accounts for its
+ * removal. False means the chain was truncated or rewritten behind the head, so
+ * that head is the evidence and must not be replaced.
+ */
+export async function chainHoldsPublishedHead(chainKey: string, published: Pick<PublishedHead, 'seq' | 'hash'>): Promise<boolean> {
+  const row = await AuditEvent.findOne({ ...chainFilter(chainKey), seq: published.seq }).select('hash').lean();
+  if (row) return row.hash === published.hash;
+  const watermark = await watermarkBelow(chainKey);
+  return !!watermark && watermark.seq >= published.seq && checkpointValid(watermark, chainKey);
 }
 
 /** Thrown by a published-head fetcher when the stored object fails its signature. */

@@ -259,6 +259,9 @@ describe('log export', () => {
     expect(lines).toHaveLength(2);
     for (const l of lines) expect(() => JSON.parse(l)).not.toThrow();
     expect(JSON.parse(lines[1]!)).toMatchObject({ truncated: true });
+    // Loki failed; no cap was hit, and narrowing the range would not help.
+    expect(JSON.parse(lines[1]!).note).not.toContain('export cap');
+    expect(JSON.parse(lines[1]!).note).toContain('log store failed');
   });
 
   // `lines` was counted BEFORE the byte cap check, so the page that tipped the

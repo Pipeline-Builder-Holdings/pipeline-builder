@@ -271,5 +271,3 @@ export const config = {
     requestTimeoutMs: envInt('K8S_REQUEST_TIMEOUT_MS', 10_000, { min: 1, max: MAX_TIMER_MS }),
   },
 };
-
-export type Config = typeof config;

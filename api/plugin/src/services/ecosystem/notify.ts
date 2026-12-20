@@ -11,7 +11,7 @@
  * counted.
  */
 
-import { createLogger, errorMessage, type EcosystemNotificationEventId, type EcosystemRecipientSpec } from '@pipeline-builder/api-core';
+import { createLogger, errorMessage, type EcosystemNotificationEventId, type EcosystemRecipientSpec, type PublishRequestKind } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
 
 import type { PluginListing, PluginPublishRequest, Publisher } from '@pipeline-builder/pipeline-data';
@@ -23,7 +23,7 @@ import { enqueueEcosystemNotification, type EnqueueOptions } from '../ecosystem-
 
 const logger = createLogger('ecosystem-notify');
 
-const KIND_LABEL: Record<string, string> = {
+const KIND_LABEL = {
   new_listing: 'New listing',
   new_version: 'New version',
   listing_update: 'Listing update',
@@ -36,11 +36,11 @@ const KIND_LABEL: Record<string, string> = {
   moderation: 'Moderation action',
   advisory: 'Security advisory',
   submission: 'Anonymous submission',
-};
+} as const satisfies Record<PublishRequestKind, string>;
 
 /** A human label for a request kind. */
 function kindLabel(kind: string): string {
-  return KIND_LABEL[kind] ?? kind;
+  return (KIND_LABEL as Record<string, string>)[kind] ?? kind;
 }
 
 export const publisherManagers = (orgId: string): EcosystemRecipientSpec =>

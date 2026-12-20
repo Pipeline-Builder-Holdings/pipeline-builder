@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomUUID } from 'node:crypto';
-import { createLogger, emitCounter, errorMessage } from '@pipeline-builder/api-core';
+import { createLogger, emitCounter, errorMessage, isDuplicateKeyError } from '@pipeline-builder/api-core';
 import mongoose, { Schema, type Document } from 'mongoose';
 import { tunables } from '../config/tunables.js';
 import { WEBHOOK_DONE_TTL_SECONDS } from '../config/webhook-retention.js';
@@ -121,7 +121,7 @@ export async function claimWebhookEvent(source: WebhookSource, eventId: string):
   } catch (err) {
     // Mongoose `MongoServerError` code 11000 = duplicate key: a live in_progress
     // claim or a durable done marker already exists → this is a duplicate delivery.
-    if ((err as { code?: number }).code === 11000) {
+    if (isDuplicateKeyError(err)) {
       return null;
     }
     throw err;
@@ -161,7 +161,7 @@ export async function markWebhookEventDone(source: WebhookSource, eventId: strin
     return true;
   } catch (err) {
     // Duplicate key: another delivery's claim or done marker holds the row.
-    if ((err as { code?: number }).code === 11000) return false;
+    if (isDuplicateKeyError(err)) return false;
     throw err;
   }
 }

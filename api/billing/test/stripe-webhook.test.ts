@@ -82,7 +82,6 @@ jest.unstable_mockModule('../src/helpers/combo-pricing.js', () => ({
   comboBasisCents: () => 0,
   priceForInterval: (prices: { monthly: number; annual: number }, interval: string) => (interval === 'annual' ? prices.annual : prices.monthly),
   comboLedgerId: (comboId: string) => `combo:${comboId}`,
-  volumeDiscountPct: () => 0,
   volumeCredits: () => [],
   volumeLedgerId: (bundleId: string) => `volume:${bundleId}`,
 }));
@@ -125,7 +124,7 @@ jest.unstable_mockModule('../src/config.js', () => ({
         team_monthly: 'price_team_m',
         team_annual: 'price_team_a',
         pro_annual: 'price_pro_a',
-        seat_pack_monthly: 'price_bundle_seat',
+        seat_monthly: 'price_bundle_seat',
       },
     },
   },
@@ -243,9 +242,8 @@ describe('Stripe webhook helpers', () => {
       expect(planFromStripePrice('price_pro_a')).toEqual({ planId: 'pro', interval: 'annual' });
     });
 
-    it('splits only the trailing interval token (bundle ids with underscores survive)', () => {
-      // A bundle price still reverses; the handler discards it via the Plan lookup.
-      expect(planFromStripePrice('price_bundle_seat')).toEqual({ planId: 'seat_pack', interval: 'monthly' });
+    it('returns null for a bundle price', () => {
+      expect(planFromStripePrice('price_bundle_seat')).toBeNull();
     });
 
     it('returns null for a price id not in the map', () => {
@@ -742,6 +740,18 @@ describe('handleSubscriptionUpdated interval-only change', () => {
       expect.objectContaining({ provider: 'stripe', oldInterval: 'monthly', newInterval: 'annual' }),
       'sub-1', undefined,
     );
+  });
+
+  it('syncs the plan when a bundle item is listed before the plan item', async () => {
+    const sub = makeSub({ planId: 'pro', interval: 'monthly' });
+    mockFindByStripeId.mockResolvedValue(sub);
+
+    await handleSubscriptionUpdated({
+      id: 'sub_ext', status: 'active', cancel_at_period_end: false, items: { data: [{ price: { id: 'price_bundle_seat' } }, { price: { id: 'price_team_m' } }] },
+    } as any, EVT);
+
+    expect(mockPlanFindOne).toHaveBeenCalledWith({ _id: 'team', isActive: true });
+    expect(sub.planId).toBe('team');
   });
 
   it('still emits plan_changed when the plan (tier) actually changed', async () => {

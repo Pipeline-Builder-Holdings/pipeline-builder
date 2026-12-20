@@ -18,6 +18,7 @@ import { createLogger, errorMessage, createScheduler, type Scheduler, leaderLock
 import { runWithTenantContext } from '@pipeline-builder/pipeline-data';
 import { dispatchImmediate } from './compliance-notifier.js';
 import { digestIntervalMs } from './compliance-vocabulary.js';
+import { noticeBody } from './notice-body.js';
 import type { NotificationMessage } from './notification-channels.js';
 import { config } from '../config.js';
 import {
@@ -57,7 +58,7 @@ export function buildDigest(orgId: string, entries: PendingDigestEntry[]): Notif
     messageType: 'conversation',
     priority: hasHigh ? 'high' : 'normal',
     subject: `Compliance digest: ${items.length} notification${items.length === 1 ? '' : 's'}`,
-    body: `You have ${items.length} batched compliance notification${items.length === 1 ? '' : 's'}:\n\n${lines.join('\n')}`,
+    body: noticeBody(`You have ${items.length} batched compliance notification${items.length === 1 ? '' : 's'}:\n\n`, lines),
     payload: {
       event: 'compliance.digest',
       orgId,

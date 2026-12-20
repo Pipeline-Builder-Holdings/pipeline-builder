@@ -29,3 +29,12 @@ it('says the volume failed rather than "no log volume"', () => {
   expect(screen.getByText(/could not be loaded/i)).toBeInTheDocument();
   expect(screen.queryByText(/no log volume/i)).not.toBeInTheDocument();
 });
+
+it('keeps the zoom buttons out of an `img`, whose children assistive tech drops', () => {
+  const data = { series: [{ labels: { level: 'error' }, values: [{ time: 1000, value: '3' }] as Array<{ time: number; value: string }> }], step: '60s', window: { from: 0, to: 0, clamped: false } };
+  const { rerender } = render(<LogVolumeChart data={data} onSelectBucket={() => {}} />);
+  expect(screen.queryByRole('img')).not.toBeInTheDocument();
+  expect(screen.getByRole('group', { name: /^Log volume, 3 lines/ })).toContainElement(screen.getByRole('button'));
+  rerender(<LogVolumeChart data={data} />);
+  expect(screen.getByRole('img', { name: /^Log volume, 3 lines/ })).toBeInTheDocument();
+});

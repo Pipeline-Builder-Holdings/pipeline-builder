@@ -63,4 +63,15 @@ describe('support queue', () => {
     await waitFor(() => expect(pageToast.error).toHaveBeenCalledWith(expect.stringContaining('bulk refused')));
     expect(screen.getByText('1 selected')).toBeInTheDocument();
   });
+
+  it('locks every case action in a read-only session, which may still read the queue', async () => {
+    mockAuthGuard({ user: { id: 'u1', organizationId: 'system' }, isReadOnly: true, can: () => false });
+    render(<SupportQueuePage />);
+    expect(await screen.findByRole('button', { name: 'Take case' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('combobox', { name: 'Severity for case 1' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select case 1' }));
+    for (const name of ['Take all', 'Release all', 'Close all']) {
+      expect(screen.getByRole('button', { name })).toHaveAttribute('aria-disabled', 'true');
+    }
+  });
 });

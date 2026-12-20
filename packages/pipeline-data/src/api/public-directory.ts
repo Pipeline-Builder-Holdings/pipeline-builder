@@ -412,9 +412,14 @@ export function decodeOffsetCursor(cursor: string | undefined): number {
   }
 }
 
-function clampLimit(limit: number | undefined): number {
-  if (!limit || !Number.isFinite(limit)) return DIRECTORY_DEFAULT_LIMIT;
-  return Math.min(Math.max(Math.trunc(limit), 1), DIRECTORY_MAX_LIMIT);
+/** A caller's page size within [1, `max`]; absent or not a number ⇒ `fallback`. */
+function clampLimit(limit: number | undefined, fallback: number, max: number): number {
+  return limit && Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), max) : fallback;
+}
+
+/** `column` in one facet bucket; {@link FACET_NONE} is the bucket of its NULLs. */
+function facetFilter(column: SQL, value: string): SQL {
+  return value === FACET_NONE ? sql`${column} IS NULL` : sql`${column} = ${value}`;
 }
 
 /**
@@ -438,8 +443,8 @@ function baseQuery(params: DirectorySearchParams, q: string): SQL {
   }
   if (params.category) where.push(sql`l.category = ${params.category}`);
   if (params.tier) where.push(sql`l.publisher_tier = ${params.tier}`);
-  if (params.license) where.push(sql`l.license = ${params.license}`);
-  if (params.computeType) where.push(sql`v.compute_type = ${params.computeType}`);
+  if (params.license) where.push(facetFilter(sql`l.license`, params.license));
+  if (params.computeType) where.push(facetFilter(sql`v.compute_type`, params.computeType));
   if (params.needsSecrets !== undefined) {
     where.push(params.needsSecrets
       ? sql`jsonb_array_length(COALESCE(v.secrets, '[]'::jsonb)) > 0`
@@ -477,7 +482,7 @@ function orderBy(sort: DirectorySort, hasQuery: boolean): SQL {
 export async function searchPublicListings(params: DirectorySearchParams): Promise<DirectorySearchResult> {
   const db = getPublicReaderDb();
   const q = normalizeQuery(params.q);
-  const limit = clampLimit(params.limit);
+  const limit = clampLimit(params.limit, DIRECTORY_DEFAULT_LIMIT, DIRECTORY_MAX_LIMIT);
   const offset = decodeOffsetCursor(params.cursor);
   const sort = isDirectorySort(params.sort) ? params.sort : 'relevance';
   const base = baseQuery(params, q);
@@ -805,9 +810,7 @@ export async function listPublicReviews(publisherHandle: string, name: string, q
   if (!listing) return null;
 
   const sort = isReviewSort(query.sort) ? query.sort : 'helpful';
-  const limit = !query.limit || !Number.isFinite(query.limit)
-    ? REVIEWS_DEFAULT_LIMIT
-    : Math.min(Math.max(Math.trunc(query.limit), 1), REVIEWS_MAX_LIMIT);
+  const limit = clampLimit(query.limit, REVIEWS_DEFAULT_LIMIT, REVIEWS_MAX_LIMIT);
   const offset = decodeOffsetCursor(query.cursor);
   const where: SQL[] = [sql`listing_id = ${listing.id}`];
   if (query.rating !== undefined && Number.isInteger(query.rating) && query.rating >= 1 && query.rating <= 5) {

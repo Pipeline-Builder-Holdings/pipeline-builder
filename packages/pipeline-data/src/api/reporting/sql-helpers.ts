@@ -182,14 +182,3 @@ export function optionalStartedAtRange(range?: { from?: string; to?: string }): 
     ? sql`AND ${startedAtWindow(range.from, range.to)}`
     : sql``;
 }
-
-/**
- * Per-execution terminal deploy row (one row per (environment, execution),
- * NOT per stage). The SQL rolls every deploy STAGE targeting an env within an
- * execution up to a single terminal status; the JS shaping buckets these by
- * environment. `commit_ts` is the execution's EARLIEST commit time across
- * all its events — commit enrichment rides the PIPELINE/source event, not the
- * deploy STAGE — joined by execution_id (null when unresolved → lead `unknown`).
- * `in_window` is false for a look-back-only row kept solely so incidents opened
- * near `from` can correlate to a deploy that completed just before the window.
- */

@@ -40,6 +40,9 @@ export { RUNNER_OUTCOMES, RUN_REQUEST_TTL_MS, UNREACHABLE_AFTER_FAILURES, type R
 export const TERMINAL_STATUSES: readonly RunRequestStatus[] = TERMINAL_RUN_REQUEST_STATUSES;
 export const PENDING_STATUSES: readonly RunRequestStatus[] = PENDING_RUN_REQUEST_STATUSES;
 
+/** Is it a request with a deploy half (a deploy or an undeploy)? */
+export const isDeployAction = (action: string): action is 'deploy' | 'undeploy' => action === 'deploy' || action === 'undeploy';
+
 /** Error codes a RUNNER answers with (its 4xx/5xx `errorCode`). */
 export const RUNNER_REPLY_ERRORS = RUNNER_REPLY_ERROR_CODES;
 

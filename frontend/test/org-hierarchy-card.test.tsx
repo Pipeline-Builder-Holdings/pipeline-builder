@@ -9,6 +9,7 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { mockAuthGuard } from './helpers/pageMocks';
 import type { AnyFn } from './helpers/mock-fn';
+import { StepUpRequiredError } from '../src/lib/api/errors';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { OrgHierarchyCard } from '../src/components/admin/org-detail/OrgHierarchyCard';
 import { OrgIdentityCard } from '../src/components/admin/org-detail/OrgIdentityCard';
@@ -40,6 +41,7 @@ jest.mock('@/components/admin/StepUpModal', () => ({
 
 const listOrganizations = jest.fn<AnyFn>();
 const moveOrganization = jest.fn<AnyFn>();
+const updateOrganizationTier = jest.fn<AnyFn>();
 const exportOrganization = jest.fn<AnyFn>();
 const getOrgNamespaceYaml = jest.fn<AnyFn>();
 const setOrganizationSeatLimit = jest.fn<AnyFn>();
@@ -48,6 +50,7 @@ jest.mock('@/lib/api', () => ({
   default: {
     listOrganizations: (...a: unknown[]) => listOrganizations(...a),
     moveOrganization: (...a: unknown[]) => moveOrganization(...a),
+    updateOrganizationTier: (...a: unknown[]) => updateOrganizationTier(...a),
     exportOrganization: (...a: unknown[]) => exportOrganization(...a),
     getOrgNamespaceYaml: (...a: unknown[]) => getOrgNamespaceYaml(...a),
     setOrganizationSeatLimit: (...a: unknown[]) => setOrganizationSeatLimit(...a),
@@ -192,8 +195,7 @@ describe('OrgIdentityCard — team tier', () => {
 describe('OrgIdentityCard — cache invalidation', () => {
   it('locks the tier picker while a change is in flight', async () => {
     let resolve!: (v: unknown) => void;
-    const updateOrganizationTier = jest.fn<AnyFn>().mockReturnValue(new Promise((r) => { resolve = r; }));
-    (jest.requireMock<Record<string, unknown>>('@/lib/api').default as Record<string, unknown>).updateOrganizationTier = updateOrganizationTier;
+    updateOrganizationTier.mockReset().mockReturnValue(new Promise((r) => { resolve = r; }));
 
     render(<OrgIdentityCard org={base({ tier: 'pro' })} onChanged={jest.fn<AnyFn>()} onShowMembers={jest.fn<AnyFn>()} />);
     fireEvent.change(screen.getByRole('combobox', { name: 'Change pricing tier' }), { target: { value: 'team' } });
@@ -206,8 +208,7 @@ describe('OrgIdentityCard — cache invalidation', () => {
 
   it('drops the cached org lists after a tier change, so the switcher and lists agree', async () => {
     const { invalidate } = jest.requireMock<Record<string, unknown>>('@/lib/api-cache') as { invalidate: { organizations: jest.Mock<AnyFn> } };
-    const updateOrganizationTier = jest.fn<AnyFn>().mockResolvedValue({ success: true, data: {} });
-    (jest.requireMock<Record<string, unknown>>('@/lib/api').default as Record<string, unknown>).updateOrganizationTier = updateOrganizationTier;
+    updateOrganizationTier.mockReset().mockResolvedValue({ success: true, data: {} });
 
     render(<OrgIdentityCard org={base({ tier: 'pro' })} onChanged={jest.fn<AnyFn>()} onShowMembers={jest.fn<AnyFn>()} />);
     fireEvent.change(screen.getByRole('combobox', { name: 'Change pricing tier' }), { target: { value: 'team' } });
@@ -309,7 +310,6 @@ describe('OrgOperationsCard — delete vs. live teams', () => {
   });
 
   it('saves the export the global step-up dialog replays after a refused token', async () => {
-    const { StepUpRequiredError } = jest.requireActual<typeof import('../src/lib/api/errors')>('../src/lib/api/errors');
     const { triggerBlobDownload } = jest.requireMock<{ triggerBlobDownload: jest.Mock }>('@/lib/download');
     const refusal = new StepUpRequiredError('Step-up expired', 'STEP_UP_EXPIRED');
     refusal.attachResume(Promise.resolve('{"org":"replayed"}'));
@@ -322,7 +322,6 @@ describe('OrgOperationsCard — delete vs. live teams', () => {
   });
 
   it('saves the namespace YAML the global step-up dialog replays, without an error banner', async () => {
-    const { StepUpRequiredError } = jest.requireActual<typeof import('../src/lib/api/errors')>('../src/lib/api/errors');
     const { triggerBlobDownload } = jest.requireMock<{ triggerBlobDownload: jest.Mock }>('@/lib/download');
     const refusal = new StepUpRequiredError('Step-up expired', 'STEP_UP_EXPIRED');
     refusal.attachResume(Promise.resolve('kind: Namespace'));
@@ -338,5 +337,37 @@ describe('OrgOperationsCard — delete vs. live teams', () => {
     render(<OrgOperationsCard org={base({ teams: [{ orgId: 't1', orgName: 'Data' }, { orgId: 't2', orgName: 'Payments' }] })} />);
     expect(screen.getByRole('button', { name: /delete organization/i })).toBeDisabled();
     expect(screen.getByText(/has 2 teams and can.t be deleted/i)).toBeInTheDocument();
+  });
+});
+
+describe('a change the global step-up dialog replayed', () => {
+  const replayed = () => {
+    // Refused again (the token raced its expiry); the global dialog replays it.
+    const refusal = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    refusal.attachResume(Promise.resolve({ success: true, data: { organization: {} } }));
+    return refusal;
+  };
+
+  it('the move refreshes the page', async () => {
+    moveOrganization.mockRejectedValue(replayed());
+    const onChanged = jest.fn<AnyFn>();
+    render(<OrgHierarchyCard org={base({ parentOrgId: 'root-1', parentOrgName: 'Acme' })} onChanged={onChanged} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Move organization' }));
+    fireEvent.focus(screen.getByRole('combobox', { name: 'Destination organization' }));
+    fireEvent.click(await screen.findByRole('option', { name: /globex/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith('Platform moved under Globex');
+  });
+
+  it('the tier change refreshes the page', async () => {
+    updateOrganizationTier.mockRejectedValue(replayed());
+    const onChanged = jest.fn<AnyFn>();
+    render(<OrgIdentityCard org={base({ tier: 'pro' })} onChanged={onChanged} onShowMembers={jest.fn<AnyFn>()} />);
+    fireEvent.change(screen.getByLabelText('Change pricing tier'), { target: { value: 'team' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/^Tier changed to /));
   });
 });

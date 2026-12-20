@@ -112,7 +112,6 @@ export {
 export {
   ASK_PROPOSAL_SIGNER,
   ASK_PROPOSAL_TTL_MS,
-  ASK_PROVENANCE_REFUSAL_REASONS,
   signAskProposalToken,
   verifyAskProposalToken,
   type AskProposalGrant,
@@ -300,7 +299,6 @@ export {
   resetOrgAICache,
   publishOrgAIChange,
   orgAIVersionKey,
-  ORG_AI_VERSION_KEY_PREFIX,
   type OrgAIAccess,
   type OrgAIKey,
 } from './org-ai-client.js';

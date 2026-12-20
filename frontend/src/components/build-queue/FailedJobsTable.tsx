@@ -69,7 +69,7 @@ function UploadLink({ job, title, children }: { job: FailedJob; title: string; c
 /** The page sizes offered when the caller lets the size change. */
 const PAGE_SIZES = [10, 25, 50];
 
-export interface FailedJobsTableProps {
+interface FailedJobsTableProps {
   /** The CURRENT server page of jobs (the queue listings are paged server-side). */
   jobs: FailedJob[];
   /** Server pagination for the listing — offset/limit the page was read with,

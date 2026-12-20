@@ -113,7 +113,7 @@ export function inboxListFilters(q: InboxQuery): MessageFilters {
     ...(q.read ? { isRead: q.read === 'read' } : {}),
     ...(q.priority ? { priority: q.priority } : {}),
     ...(q.channel ? { channel: q.channel } : {}),
-    ...(q.from.startsWith('user:') ? { senderUserId: q.from.slice('user:'.length) } : q.from ? { sentBy: q.from as 'me' | 'org' | 'others' } : {}),
+    ...(q.from.startsWith('user:') ? { senderUserId: q.from.slice('user:'.length) } : q.from ? { sentBy: q.from as MessageSentBy } : {}),
     ...(q.org ? { counterpartyOrgId: q.org } : {}),
     ...(q.removed ? { hidden: true } : {}),
   };

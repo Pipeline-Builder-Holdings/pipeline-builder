@@ -49,8 +49,8 @@ import { notifyListingUnmaintained } from './install-notify.js';
 import { notifyModerationAction, notifySecondApprovalNeeded } from './notify.js';
 import { platformReads, type ApproverCount } from './platform-reads.js';
 import { requiredDecisionPermission, widensRule, type AutoRuleConditions, type DecisionPermission } from './policy.js';
-import { invalidateVerifyCache } from './registry.js';
-import { enqueueResign, kickResignJobs, pendingResignJobs, signedAs } from './resign.js';
+import { dropTrustCache } from './registry.js';
+import { enqueueResign, kickResignJobs, pendingResignJobs, REVOKE_GRACE, signedAs } from './resign.js';
 import { reviewDiff } from './review.js';
 import { listingStats } from './reviews-store.js';
 import { atomically, decodeRequestCursor, encodeRequestCursor, listings, OPEN_STATUSES, plugins, publishers, REQUEST_STATUS_FILTERS, requests, reservedNames, rules, versions } from './store.js';
@@ -329,17 +329,14 @@ export async function suspendPublisher(moderator: Caller, id: string, body: Reco
   if (isOfficialPublisher(p)) throw new EcosystemError(ErrorCode.VALIDATION_ERROR, 'The Official publisher cannot be suspended; suspend or yank its listings instead.');
   if (p.suspendedAt) throw new EcosystemError(ErrorCode.CONFLICT, 'The publisher is already suspended.');
   // One transaction: a suspension never lands without its re-sign job. No
-  // grace (previous = null): the old signature stops being trusted at once.
+  // grace: the old signature stops being trusted at once.
   const updated = await atomically(async () => {
     const u = (await publishers.update(p.id, { suspendedAt: new Date(), suspendReason: reason }))!;
-    await enqueueResign('publisher', p.id, 'suspend', actor(moderator), null);
+    await enqueueResign('publisher', p.id, 'suspend', actor(moderator), REVOKE_GRACE);
     return u;
   });
   kickResignJobs();
-  await invalidateVerifyCache({}).catch((err) => {
-    incCounter('ecosystem_trust_cache_invalidate_failed_total', {});
-    logger.warn('Trust-cache invalidation failed (positive-only cache, 60s TTL — it expires on its own)', { error: errorMessage(err) });
-  });
+  await dropTrustCache({});
   const owned = await listings.list({ publisherId: p.id });
   const vs = await versions.forListings(owned.map((l) => l.id));
   const targets = owned.flatMap((l) => listingTargets(p.handle, l.name, vs.filter((v) => v.listingId === l.id)));
@@ -456,10 +453,7 @@ export async function setListingState(moderator: Caller, id: string, body: Recor
     const vs = await versions.forListings([listing.id]);
     for (const v of vs) {
       if (v.imageRepository) {
-        await invalidateVerifyCache({ imageRepository: v.imageRepository }).catch((err) => {
-          incCounter('ecosystem_trust_cache_invalidate_failed_total', {});
-          logger.warn('Trust-cache invalidation failed (positive-only cache, 60s TTL — it expires on its own)', { error: errorMessage(err) });
-        });
+        await dropTrustCache({ imageRepository: v.imageRepository });
       }
     }
     impact = await withdrawalImpact(listingTargets(publisher.handle, listing.name, vs), { viewerOrgId: moderator.orgId, label: ref, kind: 'listing_suspended' });

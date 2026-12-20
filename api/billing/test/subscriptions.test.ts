@@ -168,7 +168,6 @@ jest.unstable_mockModule('../src/helpers/billing-helpers.js', () => ({
   billingServiceAuth: (_orgId: string) => 'Bearer service-token',
   calculatePeriodEnd: mockCalculatePeriodEnd,
   createBillingEvent: mockCreateBillingEvent,
-  isVersionConflict: (err: unknown) => (err as { name?: string } | null)?.name === 'VersionError',
   restartPeriod: (sub: any, interval: string, now: Date = new Date()) => {
     sub.currentPeriodStart = now;
     sub.billingAnchorDay = now.getUTCDate();

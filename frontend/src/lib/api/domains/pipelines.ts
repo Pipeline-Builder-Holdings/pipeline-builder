@@ -23,18 +23,13 @@ import type {
   PipelinePluginWarning, PipelineSecurityReports, PluginUpgradeApplyResult, PluginUpgradePreview,
 } from '../pipeline-security-types';
 import type {
-  ApiResponse, CreatePipelineData, BuilderProps, OrgScorecardHistory, OwnerType, Pipeline, PipelineScorecard, PipelineScorecardHistory,
+  ApiResponse, PageInfo, CreatePipelineData, BuilderProps, OrgScorecardHistory, OwnerType, Pipeline, PipelineScorecard, PipelineScorecardHistory,
   ScorecardHistoryQuery, ScorecardRollup, ScorecardRollupQuery, Visibility,
 } from '@/types';
 
-/** The grade-history query string (interval/periods/tz/weekStart). */
-function scorecardHistoryParams(query: ScorecardHistoryQuery): URLSearchParams {
-  const params = new URLSearchParams();
-  if (query.interval) params.set('interval', query.interval);
-  if (query.periods !== undefined) params.set('periods', String(query.periods));
-  if (query.tz) params.set('tz', query.tz);
-  if (query.weekStart) params.set('weekStart', query.weekStart);
-  return params;
+/** The query of the scorecard roll-up, the grade history, or both; the first page sends no `offset`. */
+function scorecardQuery(query: ScorecardRollupQuery & ScorecardHistoryQuery): string {
+  return buildQuery({ ...query, offset: query.offset || undefined });
 }
 
 /** What a from-URL generation reads and sets beyond the URL (see `/pipelines/generate/from-url/stream`). */
@@ -179,7 +174,7 @@ export interface PipelineRunnerTestResult {
 /** `GET /pipelines/runners/:id/pipelines`: the pipelines linked to a runner. */
 export interface RunnerPipelinesPage {
   pipelines: Array<{ id: string; name: string }>;
-  pagination: { total: number; limit: number; offset: number; hasMore: boolean };
+  pagination: PageInfo;
 }
 
 /** `GET /pipelines/admin/runner-signing-keys` filters (operators). */
@@ -324,13 +319,7 @@ export function pipelinesApi(core: ApiCore) {
      * `offset = rollup.pagination.nextOffset`. Requires `advanced_reporting`.
      */
     getOrgScorecardRollup: async (query: ScorecardRollupQuery = {}) => {
-      const params = new URLSearchParams();
-      if (query.offset) params.set('offset', String(query.offset));
-      if (query.limit !== undefined) params.set('limit', String(query.limit));
-      if (query.project) params.set('project', query.project);
-      if (query.pipelineName) params.set('pipelineName', query.pipelineName);
-      const qs = params.toString();
-      return core.request<ApiResponse<{ rollup: ScorecardRollup }>>(`/api/pipelines/scorecard${qs ? `?${qs}` : ''}`);
+      return core.request<ApiResponse<{ rollup: ScorecardRollup }>>(`/api/pipelines/scorecard${scorecardQuery(query)}`);
     },
 
     /**
@@ -338,9 +327,8 @@ export function pipelinesApi(core: ApiCore) {
      * weekly/monthly windows (server cap 12). `pipelines:read` + `advanced_reporting`.
      */
     getPipelineScorecardHistory: async (id: string, query: ScorecardHistoryQuery = {}, opts?: { signal?: AbortSignal }) => {
-      const qs = scorecardHistoryParams(query).toString();
       return core.request<ApiResponse<{ history: PipelineScorecardHistory }>>(
-        `/api/pipelines/${encodeURIComponent(id)}/scorecard/history${qs ? `?${qs}` : ''}`, { signal: opts?.signal });
+        `/api/pipelines/${encodeURIComponent(id)}/scorecard/history${scorecardQuery(query)}`, { signal: opts?.signal });
     },
 
     /**
@@ -349,13 +337,7 @@ export function pipelinesApi(core: ApiCore) {
      * `reports:read` + `advanced_reporting`.
      */
     getOrgScorecardHistory: async (query: ScorecardRollupQuery & ScorecardHistoryQuery = {}) => {
-      const params = scorecardHistoryParams(query);
-      if (query.offset) params.set('offset', String(query.offset));
-      if (query.limit !== undefined) params.set('limit', String(query.limit));
-      if (query.project) params.set('project', query.project);
-      if (query.pipelineName) params.set('pipelineName', query.pipelineName);
-      const qs = params.toString();
-      return core.request<ApiResponse<{ history: OrgScorecardHistory }>>(`/api/pipelines/scorecard/history${qs ? `?${qs}` : ''}`);
+      return core.request<ApiResponse<{ history: OrgScorecardHistory }>>(`/api/pipelines/scorecard/history${scorecardQuery(query)}`);
     },
 
     /**
@@ -495,7 +477,7 @@ export function pipelinesApi(core: ApiCore) {
     listPipelineDeployments: async (params?: { limit?: number; offset?: number }, opts?: { signal?: AbortSignal }) => {
       return core.request<ApiResponse<{
         registry: PipelineDeployment[];
-        pagination: { total: number; limit: number; offset: number; hasMore: boolean };
+        pagination: PageInfo;
       }>>(`/api/pipelines/registry${buildQuery(params)}`, { signal: opts?.signal });
     },
 
@@ -576,9 +558,7 @@ export function pipelinesApi(core: ApiCore) {
 
     /** `GET /pipelines/deploy-targets` — the runners that could deploy a pipeline NOT CREATED YET (by the name it will get). */
     getNewPipelineDeployTargets: async (q: { project: string; pipelineName?: string }, opts?: { signal?: AbortSignal }) => {
-      const params = new URLSearchParams({ project: q.project });
-      if (q.pipelineName) params.set('pipelineName', q.pipelineName);
-      return core.request<ApiResponse<NewPipelineDeployTargetsDto>>(`/api/pipelines/deploy-targets?${params.toString()}`, { signal: opts?.signal });
+      return core.request<ApiResponse<NewPipelineDeployTargetsDto>>(`/api/pipelines/deploy-targets${buildQuery(q)}`, { signal: opts?.signal });
     },
 
     /**
@@ -917,10 +897,8 @@ export function pipelinesApi(core: ApiCore) {
      * slot is empty. Audited `pipeline.security_report.delete`.
      */
     deletePipelineSecurityReport: async (pipelineId: string, slot: { tool: string; stage?: string }) => {
-      const params = new URLSearchParams({ tool: slot.tool });
-      if (slot.stage) params.set('stage', slot.stage);
       return core.request<ApiResponse<{ pipelineId: string; tool: string; stage: string; removed: string }>>(
-        `/api/pipelines/${encodeURIComponent(pipelineId)}/security-reports?${params.toString()}`, { method: 'DELETE' });
+        `/api/pipelines/${encodeURIComponent(pipelineId)}/security-reports${buildQuery(slot)}`, { method: 'DELETE' });
     },
 
     // ============================================

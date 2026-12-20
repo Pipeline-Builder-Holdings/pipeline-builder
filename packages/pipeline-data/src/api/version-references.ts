@@ -104,7 +104,9 @@ export function versionReferencedPredicate(cols: { digest: SQL; name: SQL; versi
                 AND m.plugin_publisher IS NULL AND lower(m.org_id) = lower(${cols.orgId}))
       OR EXISTS (SELECT 1 FROM pipeline_plugin_resolution r JOIN pipelines p ON p.id::text = r.pipeline_id AND p.deleted_at IS NULL
                   WHERE r.plugin_name = ${cols.name} AND r.resolved_version = ${cols.version} AND r.plugin_publisher IS NULL
-                    AND (lower(r.org_id) = lower(${cols.orgId}) OR lower(r.root_org_id) = lower(${cols.orgId})))))
+                    AND (lower(r.org_id) = lower(${cols.orgId}) OR lower(r.root_org_id) = lower(${cols.orgId})))
+      OR EXISTS (SELECT 1 FROM plugin_vuln_exposure e WHERE e.plugin_name = ${cols.name} AND e.plugin_version = ${cols.version}
+                  AND e.plugin_publisher IS NULL AND lower(e.org_id) = lower(${cols.orgId}) AND e.source = 'deployed' AND e.fixed_at IS NULL)))
   )`;
 }
 

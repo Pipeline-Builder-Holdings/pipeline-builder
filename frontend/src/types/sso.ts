@@ -4,7 +4,7 @@
 /** Per-org identity-provider configuration: what an administrator registers at
  *  their IdP, what a metadata document yields, and what a test connection reports. */
 
-import type { IdpProtocol, IdpProvider, SamlAttributeMapping, SsoRefusalReason } from '@pipeline-builder/api-core';
+import type { IdpProtocol, IdpProvider, RoleGrant, SamlAttributeMapping, SsoRefusalReason } from '@pipeline-builder/api-core';
 
 /**
  * Everything an administrator registers AT their identity provider, computed by
@@ -115,7 +115,7 @@ export interface IdpGroupMappingDto {
   id: string;
   group: string;
   roleIds: string[];
-  roles: Array<{ id: string; name: string; grantsRole: 'superadmin' | 'admin' | 'member' }>;
+  roles: Array<{ id: string; name: string; grantsRole: RoleGrant }>;
   /** Pushed by the org's SCIM client: the group's NAME and its existence belong to
    *  the identity provider (the API refuses a rename or delete with 409
    *  `IGM_SCIM_MANAGED`); the Roles it grants stay editable here. */

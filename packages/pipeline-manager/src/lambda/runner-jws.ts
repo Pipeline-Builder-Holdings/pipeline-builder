@@ -24,8 +24,8 @@ import { createPublicKey, verify as cryptoVerify, type KeyObject } from 'node:cr
 import {
   AWS_REGION_PATTERN, DEPLOY_GRANT_PATTERN, DEPLOY_IMAGE_DIGEST_PATTERN, DEPLOY_JOB_IMAGE_REPOSITORY, DEPLOY_JOB_MODES,
   RUN_REQUEST_ALG, RUN_REQUEST_CLOCK_SKEW_SECONDS, RUN_REQUEST_ISS, RUN_REQUEST_MAX_LIFETIME_SECONDS, RUN_REQUEST_TYP, RUNNER_ACTIONS,
-  INSPECT_BUILD_ID_PATTERN, INSPECT_CONNECTION_ACTIONS, INSPECT_MAX_READS, INSPECT_REPO_PATTERN, inspectConnectionRepositoryProblem,
-  SOURCE_ACTIONS, SOURCE_HOST_PATTERN, SOURCE_ORG_ID_PATTERN, SOURCE_OWNER_PATTERN, isStableSemver, UPGRADE_BUILD_ID_PATTERN,
+  INSPECT_BUILD_ID_PATTERN, INSPECT_MAX_READS, INSPECT_REPO_PATTERN, inspectConnectionRepositoryProblem,
+  SOURCE_HOST_PATTERN, SOURCE_ORG_ID_PATTERN, SOURCE_OWNER_PATTERN, isStableSemver, UPGRADE_BUILD_ID_PATTERN,
   type DeployJobMode, type RepositoryRead, type RunClaims, type RunDeployClaim, type RunInspectClaim, type RunInspectConnectionClaim, type RunnerAction,
   type RunSourcesClaim, type RunUpgradeClaim, type RunUpgradeStatusClaim,
 } from '@pipeline-builder/api-core/pipeline-runners';
@@ -222,15 +222,9 @@ export async function verifyRunRequest(
   if (!opts.runnerId) throw new SignatureError('connector has no RUNNER_ID');
   if (c.aud !== opts.runnerId) throw new SignatureError('wrong aud');
 
-  const isSourceAction = (SOURCE_ACTIONS as readonly string[]).includes(action);
-  const isInspect = action === 'inspect_repository';
-  const isInspectConnection = (INSPECT_CONNECTION_ACTIONS as readonly string[]).includes(action);
-  const isUpgrade = action === 'upgrade';
-  const isUpgradeStatus = action === 'upgrade_status';
-  // A ping, the source actions, the inspections and the upgrade actions are about the runner's account (or stack), not one pipeline.
-  const accountWide = action === 'ping' || isSourceAction || isInspect || isInspectConnection || isUpgrade || isUpgradeStatus;
-  if (!accountWide && !isNonEmptyString(c.pipelineId)) throw new SignatureError('missing pipelineId');
-  if ((action === 'stop' || action === 'status') && !isNonEmptyString(c.executionId)) throw new SignatureError('missing executionId');
+  const spec: ActionClaims = ACTION_CLAIMS[action];
+  if (spec.pipeline && !isNonEmptyString(c.pipelineId)) throw new SignatureError('missing pipelineId');
+  if (spec.execution && !isNonEmptyString(c.executionId)) throw new SignatureError('missing executionId');
   let hint: RunClaims['hint'];
   if (c.hint !== undefined && c.hint !== null) {
     const raw = c.hint as Record<string, unknown>;
@@ -240,28 +234,12 @@ export async function verifyRunRequest(
     hint = { region: raw.region, pipelineName: raw.pipelineName };
   }
 
-  // The deploy actions: each carries exactly its own fields, every one checked
-  // here — before any AWS call and before anything reaches a CodeBuild override.
-  const takesBlock = action === 'deploy' || action === 'undeploy';
-  const takesBuild = action === 'deploy_status' || action === 'deploy_cancel';
-  if (!takesBlock && c.deploy !== undefined) throw new SignatureError('unexpected deploy claim');
-  if (!takesBuild && c.deployRequestId !== undefined) throw new SignatureError('unexpected deployRequestId');
-  if (!takesBuild && c.buildId !== undefined) throw new SignatureError('unexpected buildId');
-  const deploy = takesBlock ? parseDeployClaim(c.deploy, action) : undefined;
-  if (!isSourceAction && c.sources !== undefined) throw new SignatureError('unexpected sources claim');
-  const sources = isSourceAction ? parseSourcesClaim(c.sources, action === 'check_source') : undefined;
-  if (!isInspect && c.inspect !== undefined) throw new SignatureError('unexpected inspect claim');
-  const inspect = isInspect ? parseInspectClaim(c.inspect) : undefined;
-  if (!isInspectConnection && c.inspectConnection !== undefined) throw new SignatureError('unexpected inspectConnection claim');
-  const inspectConnection = isInspectConnection ? parseInspectConnectionClaim(c.inspectConnection, INSPECT_CONNECTION_CLAIM_KIND[action as keyof typeof INSPECT_CONNECTION_CLAIM_KIND]) : undefined;
-  if (!isUpgrade && c.upgrade !== undefined) throw new SignatureError('unexpected upgrade claim');
-  const upgrade = isUpgrade ? parseUpgradeClaim(c.upgrade) : undefined;
-  if (!isUpgradeStatus && c.upgradeStatus !== undefined) throw new SignatureError('unexpected upgradeStatus claim');
-  const upgradeStatus = isUpgradeStatus ? parseUpgradeStatusClaim(c.upgradeStatus) : undefined;
-  if (takesBuild) {
-    if (!isNonEmptyString(c.deployRequestId) || c.deployRequestId.length > 128) throw new SignatureError('missing deployRequestId');
-    if (typeof c.buildId !== 'string' || !BUILD_ID_PATTERN.test(c.buildId)) throw new SignatureError('malformed buildId');
+  // Each action carries exactly its own claim blocks, every field checked here —
+  // before any AWS call and before anything reaches a CodeBuild override.
+  for (const [claim, label] of Object.entries(CLAIM_BLOCKS) as Array<[ClaimBlock, string]>) {
+    if (c[claim] !== undefined && !(spec.blocks ?? []).includes(claim)) throw new SignatureError(`unexpected ${label}`);
   }
+  const blocks = spec.parse?.(c);
 
   return {
     iss: c.iss,
@@ -273,13 +251,7 @@ export async function verifyRunRequest(
     ...(isNonEmptyString(c.pipelineId) ? { pipelineId: c.pipelineId } : {}),
     ...(hint ? { hint } : {}),
     ...(isNonEmptyString(c.executionId) ? { executionId: c.executionId } : {}),
-    ...(deploy ? { deploy } : {}),
-    ...(takesBuild ? { deployRequestId: c.deployRequestId as string, buildId: c.buildId as string } : {}),
-    ...(sources ? { sources } : {}),
-    ...(inspect ? { inspect } : {}),
-    ...(inspectConnection ? { inspectConnection } : {}),
-    ...(upgrade ? { upgrade } : {}),
-    ...(upgradeStatus ? { upgradeStatus } : {}),
+    ...blocks,
     // Informational only (logged, echoed after cleaning): never checked, never a reason to refuse.
     ...(typeof c.name === 'string' ? { name: c.name } : {}),
     requestedBy: c.requestedBy,
@@ -409,13 +381,6 @@ function parseInspectClaim(raw: unknown): RunInspectClaim {
  * subdirectory ride into the build's source version and environment; a
  * status names one of the runner's own inspect builds. Nothing else is accepted.
  */
-/** The `inspectConnection.kind` each connection-inspection action must carry. */
-const INSPECT_CONNECTION_CLAIM_KIND = {
-  inspect_connection_start: 'start',
-  inspect_connection_status: 'status',
-  inspect_connection_stop: 'stop',
-} as const satisfies Record<Extract<RunnerAction, `inspect_connection_${string}`>, RunInspectConnectionClaim['kind']>;
-
 function parseInspectConnectionClaim(raw: unknown, kind: RunInspectConnectionClaim['kind']): RunInspectConnectionClaim {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new SignatureError('missing inspectConnection claim');
   const b = raw as Record<string, unknown>;
@@ -446,6 +411,69 @@ function parseInspectConnectionClaim(raw: unknown, kind: RunInspectConnectionCla
     subdirectory: b.subdirectory,
   };
 }
+
+/** deploy_status / deploy_cancel: the deploy request asked about and the build the runner answered it with. */
+function parseDeployBuild(c: Record<string, unknown>): Pick<RunClaims, 'deployRequestId' | 'buildId'> {
+  if (!isNonEmptyString(c.deployRequestId) || c.deployRequestId.length > 128) throw new SignatureError('missing deployRequestId');
+  if (typeof c.buildId !== 'string' || !BUILD_ID_PATTERN.test(c.buildId)) throw new SignatureError('malformed buildId');
+  return { deployRequestId: c.deployRequestId, buildId: c.buildId };
+}
+
+/** The claims only some actions may carry, as a refusal names them. */
+const CLAIM_BLOCKS = {
+  deploy: 'deploy claim',
+  deployRequestId: 'deployRequestId',
+  buildId: 'buildId',
+  sources: 'sources claim',
+  inspect: 'inspect claim',
+  inspectConnection: 'inspectConnection claim',
+  upgrade: 'upgrade claim',
+  upgradeStatus: 'upgradeStatus claim',
+} as const satisfies Partial<Record<keyof RunClaims, string>>;
+type ClaimBlock = keyof typeof CLAIM_BLOCKS;
+
+interface ActionClaims {
+  /** About one pipeline: `pipelineId` is required. The others are about the runner's account (or stack). */
+  pipeline?: true;
+  /** About one execution of it: `executionId` is required. */
+  execution?: true;
+  /** The claim blocks it carries; any other block is refused. */
+  blocks?: readonly ClaimBlock[];
+  /** Checks those blocks and returns them. */
+  parse?: (c: Record<string, unknown>) => Partial<Pick<RunClaims, ClaimBlock>>;
+}
+
+const deployBlock = (mode: 'deploy' | 'undeploy') => ({
+  pipeline: true, blocks: ['deploy'], parse: (c) => ({ deploy: parseDeployClaim(c.deploy, mode) }),
+}) as const satisfies ActionClaims;
+const deployBuild = { pipeline: true, blocks: ['deployRequestId', 'buildId'], parse: parseDeployBuild } as const satisfies ActionClaims;
+const sourcesBlock = (isCheck: boolean) => ({
+  blocks: ['sources'], parse: (c) => ({ sources: parseSourcesClaim(c.sources, isCheck) }),
+}) as const satisfies ActionClaims;
+const inspectConnectionBlock = (kind: RunInspectConnectionClaim['kind']) => ({
+  blocks: ['inspectConnection'], parse: (c) => ({ inspectConnection: parseInspectConnectionClaim(c.inspectConnection, kind) }),
+}) as const satisfies ActionClaims;
+
+/** What each action's request must carry. An action added to the contract does not compile until it is stated here. */
+const ACTION_CLAIMS = {
+  ping: {},
+  probe: { pipeline: true },
+  start: { pipeline: true },
+  stop: { pipeline: true, execution: true },
+  status: { pipeline: true, execution: true },
+  deploy: deployBlock('deploy'),
+  undeploy: deployBlock('undeploy'),
+  deploy_status: deployBuild,
+  deploy_cancel: deployBuild,
+  list_sources: sourcesBlock(false),
+  check_source: sourcesBlock(true),
+  inspect_repository: { blocks: ['inspect'], parse: (c) => ({ inspect: parseInspectClaim(c.inspect) }) },
+  inspect_connection_start: inspectConnectionBlock('start'),
+  inspect_connection_status: inspectConnectionBlock('status'),
+  inspect_connection_stop: inspectConnectionBlock('stop'),
+  upgrade: { blocks: ['upgrade'], parse: (c) => ({ upgrade: parseUpgradeClaim(c.upgrade) }) },
+  upgrade_status: { blocks: ['upgradeStatus'], parse: (c) => ({ upgradeStatus: parseUpgradeStatusClaim(c.upgradeStatus) }) },
+} as const satisfies Record<RunnerAction, ActionClaims>;
 
 /** A remembered request: its final result once known. */
 interface Seen<R> { firstSeenAt: number; result?: R }

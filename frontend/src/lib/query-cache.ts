@@ -177,15 +177,21 @@ export interface Query<T> {
   key: string;
   run: (signal: AbortSignal) => Promise<T>;
   staleMs?: number;
+  /** Whether an answer may be remembered (default: always). For a read that fails
+   *  soft, so a placeholder reaches its readers without standing in for the data
+   *  for the whole freshness window. */
+  keep?: (value: T) => boolean;
 }
 
-export interface QueryFetchOptions {
+export interface QueryFetchOptions<T = unknown> {
   /** Freshness window for a cache hit. Defaults to `config.queryCacheStaleMs` — long enough to cover a navigate-and-come-back, short enough that a stale list is never what somebody acts on. */
   staleMs?: number;
   /** The caller's own cancellation handle. */
   signal?: AbortSignal;
   /** Skip the freshness check and go to the network (still de-duplicated). */
   force?: boolean;
+  /** See {@link Query.keep}. */
+  keep?: (value: T) => boolean;
 }
 
 /**
@@ -198,9 +204,9 @@ export interface QueryFetchOptions {
 export function queryFetch<T>(
   key: string,
   fetcher: (signal: AbortSignal) => Promise<T>,
-  options: QueryFetchOptions = {},
+  options: QueryFetchOptions<T> = {},
 ): Promise<T> {
-  const { staleMs = config.queryCacheStaleMs, signal, force = false } = options;
+  const { staleMs = config.queryCacheStaleMs, signal, force = false, keep } = options;
   if (signal?.aborted) return Promise.reject(abortError());
   if (!force && isQueryFresh(key, staleMs)) {
     return Promise.resolve(entries.get(key)!.value as T);
@@ -232,7 +238,7 @@ export function queryFetch<T>(
         // promise for this value, and waking the whole tree on each fill would
         // re-run in-flight readers' effects (aborting their requests) for data
         // they never asked about. Listeners exist for INVALIDATION only.
-        if (generation === cacheGeneration && !created.superseded) {
+        if (generation === cacheGeneration && !created.superseded && (!keep || keep(value))) {
           entries.set(key, { value, at: Date.now() });
         }
         return value;
@@ -253,10 +259,10 @@ export function queryFetch<T>(
  */
 export function runQuery<T>(
   query: Query<T>,
-  options: Omit<QueryFetchOptions, 'staleMs'> & { staleMs?: number } = {},
+  options: Omit<QueryFetchOptions<T>, 'keep'> = {},
 ): Promise<T> {
   const { staleMs = query.staleMs, ...rest } = options;
-  return queryFetch(query.key, query.run, staleMs === undefined ? rest : { ...rest, staleMs });
+  return queryFetch(query.key, query.run, { ...rest, staleMs, keep: query.keep });
 }
 
 /**

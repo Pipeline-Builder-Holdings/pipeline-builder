@@ -1,69 +1,68 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { registry } from '../registry.js';
+import { BEARER_AUTH, registerPath } from '../operations.js';
 
 const tags = ['Quotas'];
-const auth = [{ bearerAuth: [] }];
 
 export function registerQuotaRoutes(): void {
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/quotas',
     summary: 'Get own quotas',
     description: 'Get quota usage and limits for the current organization (from JWT).',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Organization quota details' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/quotas/all',
     summary: 'Get all org quotas',
-    description: 'Get quotas for all organizations. System admin only.',
+    description: 'Get quotas for all organizations. System org only; requires `orgs:read`.',
     tags,
-    security: auth,
-    responses: { 200: { description: 'All organization quotas' }, 403: { description: 'Admin required' } },
+    security: BEARER_AUTH,
+    responses: { 200: { description: 'All organization quotas' }, 403: { description: 'orgs:read required, in the system org' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/quotas/{orgId}',
     summary: 'Get org quotas',
     description: 'Get quota usage and limits for a specific organization.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Organization quota details' }, 404: { description: 'Organization not found' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/quotas/{orgId}/{quotaType}',
     summary: 'Get specific quota',
     description: 'Get a specific quota type for an organization.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Quota type details' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'put',
     path: '/quotas/{orgId}',
     summary: 'Update org quotas',
-    description: 'Update quota limits for an organization. System admin only.',
+    description: 'Update quota limits for an organization. System org only; requires `quotas:manage`.',
     tags,
-    security: auth,
-    responses: { 200: { description: 'Quotas updated' }, 403: { description: 'Admin required' } },
+    security: BEARER_AUTH,
+    responses: { 200: { description: 'Quotas updated' }, 403: { description: 'quotas:manage required, in the system org' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/quotas/{orgId}/reset',
     summary: 'Reset quota usage',
-    description: 'Reset usage counters for an organization. Admin only.',
+    description: 'Reset usage counters for an organization. System org only; requires `quotas:manage` and a step-up token.',
     tags,
-    security: auth,
-    responses: { 200: { description: 'Quota usage reset' }, 403: { description: 'Admin required' } },
+    security: BEARER_AUTH,
+    responses: { 200: { description: 'Quota usage reset' }, 401: { description: 'STEP_UP_REQUIRED: no step-up token' }, 403: { description: 'quotas:manage required, in the system org' } },
   });
 }

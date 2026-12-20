@@ -32,10 +32,10 @@ export const CODEPIPELINE_NAME_PATTERN = /^[A-Za-z0-9.@_-]+$/;
  * hyphens, underscores and dots. Anything else (spaces, slashes, `{{ }}` left
  * unresolved …) would be rewritten beyond recognition by the derivations.
  */
-export const PROJECT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const PROJECT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /** Said when a project breaks {@link PROJECT_NAME_PATTERN}. */
-export const PROJECT_NAME_PATTERN_MESSAGE =
+const PROJECT_NAME_PATTERN_MESSAGE =
   'Project must start with a letter or digit and use only letters, digits, hyphens (-), underscores (_) and dots (.)';
 
 /**
@@ -46,7 +46,7 @@ export const PROJECT_NAME_PATTERN_MESSAGE =
 export const CLEAN_NAME_PATTERN = /^[A-Za-z0-9-]*$/;
 
 /** `-<8 hex>`: the disambiguating suffix a lossy derivation appends. */
-export const IDENTITY_HASH_SUFFIX_LENGTH = 9;
+const IDENTITY_HASH_SUFFIX_LENGTH = 9;
 
 /** The fixed tail of a derived CodePipeline name. */
 const PIPELINE_SUFFIX = '-pipeline';
@@ -164,10 +164,10 @@ export function pipelineNameError(name: string): string | null {
 }
 
 /** CodePipeline's stage-name length limit. */
-export const CODEPIPELINE_STAGE_NAME_MAX_LENGTH = 100;
+const CODEPIPELINE_STAGE_NAME_MAX_LENGTH = 100;
 
 /** The suffix a stage without an `alias` gets in its CodePipeline name. */
-export const STAGE_ALIAS_SUFFIX = '-alias';
+const STAGE_ALIAS_SUFFIX = '-alias';
 
 /**
  * The name CodePipeline gives a configured stage: its `alias`, else
@@ -234,9 +234,9 @@ export const CODEPIPELINE_MAX_ACTIONS_PER_STAGE = 50;
  * Source, Build, UpdatePipeline and Assets), plus one for the further Assets
  * stage CDK opens once the first holds 50 publishing actions.
  */
-export const PIPELINE_BUILDER_STAGES = 5;
+const PIPELINE_BUILDER_STAGES = 5;
 /** The actions PipelineBuilder may add to each of a pipeline's stages (the runtime vulnerability check). */
-export const PIPELINE_BUILDER_ACTIONS_PER_STAGE = 1;
+const PIPELINE_BUILDER_ACTIONS_PER_STAGE = 1;
 /** Stages a pipeline's props may declare (`props.stages`). */
 export const PIPELINE_MAX_STAGES = CODEPIPELINE_MAX_STAGES - PIPELINE_BUILDER_STAGES;
 /** Steps one stage may declare (`props.stages[].steps`). */
@@ -257,7 +257,7 @@ export const PIPELINE_KEYWORD_MAX_LENGTH = 64;
  * the caller (a public pipeline without `pipelines:publish`, an Apply election
  * the org does not allow).
  */
-export const PIPELINE_CHECK_STAGES = ['schema', 'name', 'access', 'source', 'operations', 'template', 'contract', 'plugin', 'compliance', 'quota'] as const;
+const PIPELINE_CHECK_STAGES = ['schema', 'name', 'access', 'source', 'operations', 'template', 'contract', 'plugin', 'compliance', 'quota'] as const;
 export type PipelineCheckStage = (typeof PIPELINE_CHECK_STAGES)[number];
 
 /** One reason a create would be refused (a problem) or might misbehave (a warning), tagged with the check that found it. */

@@ -52,15 +52,19 @@ export const DEFAULT_THRESHOLDS: Readonly<NeedsAttentionThresholds> = Object.fre
   failureAfterChangeHours: 24,
 });
 
+/** Every rule, with its manager-facing name (the composer's "could not run" note). */
+export const ATTENTION_RULE_LABELS = {
+  low_success_rate: 'low success rate',
+  slower_p95: 'slower builds',
+  consecutive_failures: 'consecutive failures',
+  no_recent_success: 'no recent success',
+  failed_after_config_change: 'failed after a configuration change',
+  vulnerable_plugin: 'vulnerable plugins',
+  no_deploy_tracking: 'deploy tracking',
+} as const satisfies Record<string, string>;
+
 /** Why a pipeline was flagged. The id is stable; the evidence is human. */
-export type AttentionRuleId =
-  | 'low_success_rate'
-  | 'slower_p95'
-  | 'consecutive_failures'
-  | 'no_recent_success'
-  | 'failed_after_config_change'
-  | 'vulnerable_plugin'
-  | 'no_deploy_tracking';
+export type AttentionRuleId = keyof typeof ATTENTION_RULE_LABELS;
 
 /** One finding about one pipeline. */
 export interface AttentionFinding {

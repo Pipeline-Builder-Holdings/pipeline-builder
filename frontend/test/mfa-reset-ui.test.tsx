@@ -240,3 +240,21 @@ describe('DirectMfaResetModal (sysadmin)', () => {
     expect(screen.getByText(/prefer the two-person reset/i)).toBeInTheDocument();
   });
 });
+
+describe('RequestMfaResetModal: a request the global step-up dialog replayed', () => {
+  it('closes and reports the request', async () => {
+    // Refused again (the token raced its expiry); the global dialog replays it.
+    const refusal = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    refusal.attachResume(Promise.resolve({ success: true, message: 'Reset requested', data: { request: request() } }));
+    requestMfaReset.mockRejectedValue(refusal);
+    const onRequested = jest.fn<AnyFn>();
+    const onClose = jest.fn<AnyFn>();
+    render(<RequestMfaResetModal orgId="org-1" member={member} onClose={onClose} onRequested={onRequested} />);
+    fireEvent.change(screen.getByLabelText(/reason for the reset/i), { target: { value: 'Phone stolen; confirmed on a call' } });
+    fireEvent.click(screen.getByRole('button', { name: /request reset/i }));
+    await act(async () => { fireEvent.click(screen.getByTestId('stepup-modal')); });
+    expect(toastSuccess).toHaveBeenCalledWith('Reset requested');
+    expect(onRequested).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

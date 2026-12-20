@@ -37,8 +37,12 @@ export function SamlMetadataImport({
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
-    setXml(await file.text());
-    setSource('xml');
+    form.setError(null);
+    try {
+      setXml(await file.text());
+    } catch {
+      form.setError('That file could not be read. Choose it again, or paste the XML instead.');
+    }
   };
 
   const importNow = async () => {
@@ -100,7 +104,12 @@ export function SamlMetadataImport({
               className="sr-only"
               aria-label="Upload metadata file"
               disabled={disabled || form.loading}
-              onChange={(e) => { void onFile(e.target.files?.[0]); }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                // Cleared so choosing the same (corrected) file again reads it again.
+                e.target.value = '';
+                void onFile(file);
+              }}
             />
           </label>
         </div>

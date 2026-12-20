@@ -48,6 +48,10 @@ export const BANNER_OPTIONS = {
   getWidth: () => process.stdout.columns ?? 80,
 } as const;
 
+/** The platform's account-connector routes (`infra setup-account`, `infra runner-signing-key`). */
+export const RUNNERS_ROUTE = '/api/pipelines/runners';
+export const SIGNING_KEY_ROUTE = `${RUNNERS_ROUTE}/signing-key`;
+
 /** The formats `outputData` renders — what every `--format` option chooses from. */
 export const OUTPUT_FORMATS = ['table', 'json', 'yaml', 'csv'] as const;
 

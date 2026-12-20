@@ -26,6 +26,7 @@ import {
   parsePage,
   actorId,
   recordAudit,
+  isDuplicateKeyError,
 } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
@@ -120,7 +121,7 @@ export function createCampaignRoutes(): Router {
     } catch (err) {
       // The exists() check above is a read: two concurrent creates of one slug
       // both pass it, and the loser hits the `_id` unique key — the same 409.
-      if ((err as { code?: number }).code === 11000) {
+      if (isDuplicateKeyError(err)) {
         return sendError(res, 409, `Campaign '${id}' already exists`, ErrorCode.DUPLICATE_ENTRY);
       }
       throw err;

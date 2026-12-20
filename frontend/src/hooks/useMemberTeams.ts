@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatError, settledFailureMessage } from '@/lib/constants';
+import { formatError, partialSaveMessage, settledFailureMessage } from '@/lib/constants';
 import { settleEach } from '@/lib/settle-each';
 import { useCallback, useRef, useState } from 'react';
 import { useToast } from '@/components/ui/Toast';
@@ -121,12 +121,7 @@ export function useMemberTeams({ orgId }: UseMemberTeamsOptions) {
         toast.success(`Updated ${member.username}'s teams`);
         setManageTeamsTarget(null);
       } else {
-        const applied = appliedAdds.size + appliedRemoves.size;
-        setTeamsError(
-          `${applied} change${applied === 1 ? '' : 's'} applied, ${failures.length} failed:\n`
-          + failures.join('\n')
-          + `\nRe-save to retry just the failed change${failures.length === 1 ? '' : 's'}.`,
-        );
+        setTeamsError(partialSaveMessage(appliedAdds.size + appliedRemoves.size, failures));
       }
     },
   });

@@ -35,7 +35,7 @@
  */
 
 import {
-  assessVersionVulns, createLogger, ErrorCode, errorMessage, failureBehaviorProblem, isManagedToolchainPlugin, MANAGED_TOOLCHAIN, managedRefPinsVersion, managedToolchainRefName, PluginFilterSchema,
+  assessVersionVulns, createLogger, ErrorCode, errorMessage, failureBehaviorProblem, isManagedToolchainPlugin, MANAGED_TOOLCHAIN, managedRefPinsVersion, managedToolchainRefName,
   pluginRunsOwnImage, policyEnvProblem, toolchainReleasePin,
   type ManagedToolchainPlugin, type PluginPolicyEnv, type PluginType, type VulnConsumptionPolicy, type VulnSeverity,
 } from '@pipeline-builder/api-core';
@@ -75,6 +75,7 @@ import {
 } from '@pipeline-builder/pipeline-data';
 import { and, isNull } from 'drizzle-orm';
 import { contractRefusalCode, isRunPolicyRefusal, type RunPolicyCode } from './contract-refusal.js';
+import { parseStepPluginFilter } from './step-plugin-filter.js';
 
 const logger = createLogger('plugin-contract-check');
 
@@ -512,6 +513,14 @@ export interface UnresolvedPluginStep {
   version: string;
 }
 
+/** What a step's lookup filter resolves to for a pipeline with `props` (its release pin applies); null for an invalid filter too. */
+function resolveLookup(lookupFilter: Record<string, unknown>, props: unknown, orgId: string, parentOrgId?: string): Promise<ContractResolution> {
+  const filter = parseStepPluginFilter(lookupFilter);
+  if (!filter) return Promise.resolve(null);
+  const releasePin = toolchainReleasePin(props);
+  return resolveContractPlugin(filter, orgId, parentOrgId, releasePin ? { releasePin } : {});
+}
+
 /**
  * The save-time check in full: the violations that refuse the save (400) — an
  * unmet contract, or a reference that can't resolve (not installed, blocked by
@@ -531,17 +540,13 @@ export async function checkPluginContracts(
   const steps = collectPluginSteps(props);
   if (steps.length === 0) return { violations: [], vulnerabilities: [], unresolved: [], secretNeeds: [] };
   const scope = pipelineContractScope((props ?? {}) as ContractScopeProps);
-  const releasePin = toolchainReleasePin(props);
 
   const resolved = new Map<string, Promise<ContractResolution>>();
   const resolve = (filter: Record<string, unknown>) => {
     const key = JSON.stringify(Object.entries(filter).sort(([a], [b]) => a.localeCompare(b)));
     let hit = resolved.get(key);
     if (!hit) {
-      const parsed = PluginFilterSchema.safeParse(filter);
-      hit = parsed.success
-        ? resolveContractPlugin(parsed.data as Partial<PluginFilter>, orgId, parentOrgId, releasePin ? { releasePin } : {})
-        : Promise.resolve(null);
+      hit = resolveLookup(filter, props, orgId, parentOrgId);
       resolved.set(key, hit);
     }
     return hit;
@@ -585,7 +590,7 @@ export async function checkPluginContracts(
   }
   const vulnerabilities = await gradeSteps(resolvedSteps, orgId, parentOrgId, opts.pipelineId);
   const secretNeeds = resolvedSteps.flatMap(({ step, plugin }) => ((plugin.requiredSecrets ?? []).length > 0
-    ? [{ step, plugin: plugin.publisher ? `${plugin.publisher}/${plugin.name}` : plugin.name, secrets: plugin.requiredSecrets! }]
+    ? [{ step, plugin: qualifiedName(plugin), secrets: plugin.requiredSecrets! }]
     : []));
   return { violations, vulnerabilities, unresolved, secretNeeds };
 }
@@ -666,7 +671,6 @@ export async function recordPipelineResolution(
   props: unknown,
 ): Promise<void> {
   try {
-    const releasePin = toolchainReleasePin(props);
     // The assembly is shared with the plugin service, which re-resolves the
     // declared side when a publish / yank / delete moves a range (pipeline-data
     // `declaredResolution`); the resolver is this module's, so a save records
@@ -682,12 +686,7 @@ export async function recordPipelineResolution(
         ...(step.filter ? { filter: step.filter as Record<string, unknown> } : {}),
         lookupFilter: pluginLookupFilter(step),
       })),
-      resolve: (filter) => {
-        const parsed = PluginFilterSchema.safeParse(filter);
-        return parsed.success
-          ? resolveContractPlugin(parsed.data as Partial<PluginFilter>, orgId, parentOrgId, releasePin ? { releasePin } : {})
-          : Promise.resolve(null);
-      },
+      resolve: (filter) => resolveLookup(filter, props, orgId, parentOrgId),
     });
     await replacePipelineResolution(pipelineId, rows);
     await reconcilePipelineExposures({ orgId, pipelineId, source: 'declared', steps: exposureSteps });

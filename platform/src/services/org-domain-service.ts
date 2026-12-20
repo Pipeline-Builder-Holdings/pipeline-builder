@@ -3,7 +3,7 @@
 
 import crypto from 'crypto';
 import { promises as dns } from 'dns';
-import { createLogger, SYSTEM_ACTOR_ID, SYSTEM_ORG_ID, TIER_FEATURES, type PlanTier } from '@pipeline-builder/api-core';
+import { createLogger, SYSTEM_ACTOR_ID, SYSTEM_ORG_ID, TIER_FEATURES, type PlanTier, isDuplicateKeyError } from '@pipeline-builder/api-core';
 import { ADMIN_ORG_ROLES } from '@pipeline-builder/api-core/wire-vocabulary';
 import { Types, isValidObjectId, type ClientSession, type QueryFilter } from 'mongoose';
 import { DOMAIN_TAKEN, DOMAIN_NOT_FOUND, DOMAIN_NOT_VERIFIED, DOMAIN_VERIFY_FAILED, DOMAIN_NOT_ENTITLED, DOMAIN_LIMIT, DOMAIN_PUBLIC, DOMAIN_SHARE_NOT_ROOT, DOMAIN_SHARE_UNVERIFIED, JOIN_NOT_ELIGIBLE, JOIN_SEAT_LIMIT, JOIN_REQUEST_NOT_FOUND, JOIN_REQUESTER_GONE, JOIN_ALREADY_DECIDED } from './org-domain-errors.js';
@@ -15,7 +15,6 @@ import { toOrgId } from '../helpers/org-id.js';
 import { withSeatGuard } from '../helpers/seats.js';
 import { emailDomain } from '../helpers/sso-enforcement.js';
 import { OrgDomain, JoinRequest, Organization, RoleAssignment, UserOrganization, User, type JoinRequestData, type OrgDomainDocument } from '../models/index.js';
-import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 import { escapeRegex } from '../utils/regex.js';
 

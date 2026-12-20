@@ -353,7 +353,7 @@ export function buildSizesForTier(tier: PlanTier): readonly BuildSize[] {
  * which is a RETRY class: bucketing on that put every dead-lettered build under
  * "Other". The frontend triage page keys its labels by this list.
  */
-export const BUILD_TRIAGE_CATEGORIES = [
+const BUILD_TRIAGE_CATEGORIES = [
   'docker-build', 'template', 'quota', 'timeout', 'auth-secrets', 'network', 'validation', 'other', 'unknown',
 ] as const;
 export type BuildTriageCategory = (typeof BUILD_TRIAGE_CATEGORIES)[number];

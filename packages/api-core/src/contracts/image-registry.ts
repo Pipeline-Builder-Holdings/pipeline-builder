@@ -18,6 +18,7 @@
 
 import { z } from 'zod';
 import { defineInternalEndpoint } from './define.js';
+import { SHA256_DIGEST_PATTERN } from '../types/image-digest.js';
 import { PUBLISHER_TIERS } from '../types/wire-vocabulary.js';
 
 // ---------------------------------------------------------------------------
@@ -28,22 +29,24 @@ import { PUBLISHER_TIERS } from '../types/wire-vocabulary.js';
  * A publisher handle / org id as ONE registry path component (Distribution's
  * component grammar): `public/<handle>/…`, and the org id in `org-<id>/…`.
  */
-export const PUBLISHER_HANDLE_RE = /^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$/;
+const PATH_COMPONENT_SOURCE = '[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*';
+export const PUBLISHER_HANDLE_RE = new RegExp(`^${PATH_COMPONENT_SOURCE}$`);
 /** An org id as it appears in `org-<orgId>/…` and in a registry token's `organizationId` claim. */
 export const REGISTRY_ORG_ID_SOURCE = '[a-z0-9][a-z0-9-]*';
 export const REGISTRY_ORG_ID_RE = new RegExp(`^${REGISTRY_ORG_ID_SOURCE}$`);
 /** A Distribution tag: a manifest reference that is not a digest. */
 export const REGISTRY_TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
-const PLUGIN_NAME_PATTERN = '[a-z0-9][a-z0-9._-]*';
+/** A plugin name as a repository component: wider than a spec's `PLUGIN_NAME_PATTERN`, since it also names base images. */
+const PLUGIN_NAME_SOURCE = '[a-z0-9][a-z0-9._-]*';
 const PLUGIN_REPO_RE = new RegExp(
-  `^(system|org-${REGISTRY_ORG_ID_SOURCE}|quarantine|public/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)/${PLUGIN_NAME_PATTERN}$`,
+  `^(system|org-${REGISTRY_ORG_ID_SOURCE}|quarantine|public/${PATH_COMPONENT_SOURCE})/${PLUGIN_NAME_SOURCE}$`,
 );
-const QUARANTINE_REPO_RE = /^quarantine\/[a-z0-9][a-z0-9-]{0,127}$/;
-const PUBLIC_REPO_RE = new RegExp(`^public/([a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)/(${PLUGIN_NAME_PATTERN})$`);
-const SYSTEM_PLUGIN_REPO_RE = new RegExp(`^system/(${PLUGIN_NAME_PATTERN})$`);
-const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+const QUARANTINE_SUBMISSION_ID_SOURCE = '[a-z0-9][a-z0-9-]{0,127}';
+const QUARANTINE_REPO_RE = new RegExp(`^quarantine/${QUARANTINE_SUBMISSION_ID_SOURCE}$`);
+const PUBLIC_REPO_RE = new RegExp(`^public/(${PATH_COMPONENT_SOURCE})/(${PLUGIN_NAME_SOURCE})$`);
+const SYSTEM_PLUGIN_REPO_RE = new RegExp(`^system/(${PLUGIN_NAME_SOURCE})$`);
 /** An anonymous submission id: one lowercase path component (`quarantine/<id>`). */
-export const QUARANTINE_SUBMISSION_ID_RE = /^[a-z0-9][a-z0-9-]{0,127}$/;
+export const QUARANTINE_SUBMISSION_ID_RE = new RegExp(`^${QUARANTINE_SUBMISSION_ID_SOURCE}$`);
 
 /** A plugin image repository: `system/<name>`, `org-<orgId>/<name>`, `quarantine/<id>` or `public/<handle>/<name>`. */
 export function isPluginRepository(repository: string): boolean {
@@ -69,9 +72,12 @@ export function parsePublicRepository(repository: string): { handle: string; nam
 }
 /** `sha256:<64 lowercase hex>`. */
 export function isSha256Digest(digest: string): boolean {
-  return DIGEST_RE.test(digest);
+  return SHA256_DIGEST_PATTERN.test(digest);
 }
 const inQuarantine = (r: string): boolean => r.startsWith('quarantine/');
+/** A repository a build pushes to and the platform signs: `system/<name>`, `org-<orgId>/<name>` or `quarantine/<submissionId>`. */
+const isSignableRepository = (r: string): boolean =>
+  isPluginRepository(r) && !isPublicRepository(r) && (!inQuarantine(r) || isQuarantineRepository(r));
 
 // ---------------------------------------------------------------------------
 // Shared field schemas
@@ -79,11 +85,11 @@ const inQuarantine = (r: string): boolean => r.startsWith('quarantine/');
 
 const DIGEST_MESSAGE = 'digest must be sha256:<64 hex>';
 /** A digest in a publication body (zod's own message when it is missing). */
-const digest = z.string().regex(DIGEST_RE, DIGEST_MESSAGE);
+const digest = z.string().regex(SHA256_DIGEST_PATTERN, DIGEST_MESSAGE);
 /** A digest the route hand-checked before: ONE message for missing and malformed alike. */
-const requiredDigest = z.string({ error: DIGEST_MESSAGE }).regex(DIGEST_RE, DIGEST_MESSAGE);
+const requiredDigest = z.string({ error: DIGEST_MESSAGE }).regex(SHA256_DIGEST_PATTERN, DIGEST_MESSAGE);
 const handle = z.string().max(64).regex(PUBLISHER_HANDLE_RE, 'publisherHandle must be one lowercase registry path component');
-const pluginName = z.string().max(128).regex(/^[a-z0-9][a-z0-9._-]*$/, 'name must be a lowercase plugin name');
+const pluginName = z.string().max(128).regex(new RegExp(`^${PLUGIN_NAME_SOURCE}$`), 'name must be a lowercase plugin name');
 /** A Distribution tag — and never a cosign companion (`sha256-….sig`). */
 const version = z.string().regex(REGISTRY_TAG_RE, 'version must be a registry tag')
   .refine((v) => !/^sha256-/.test(v), 'version must not look like a cosign signature tag');
@@ -131,10 +137,10 @@ const SIGNATURE_DIGEST_MESSAGE = 'x-pb-digest must be sha256:<64 hex>';
  */
 export const PluginSignatureHeadersSchema = z.object({
   [PLUGIN_SIGNATURE_HEADERS.repository]: z.string({ error: SIGNABLE_REPO_MESSAGE }).refine(
-    (r) => isPluginRepository(r) && !isPublicRepository(r) && (!inQuarantine(r) || isQuarantineRepository(r)),
+    isSignableRepository,
     SIGNABLE_REPO_MESSAGE,
   ),
-  [PLUGIN_SIGNATURE_HEADERS.digest]: z.string({ error: SIGNATURE_DIGEST_MESSAGE }).regex(DIGEST_RE, SIGNATURE_DIGEST_MESSAGE),
+  [PLUGIN_SIGNATURE_HEADERS.digest]: z.string({ error: SIGNATURE_DIGEST_MESSAGE }).regex(SHA256_DIGEST_PATTERN, SIGNATURE_DIGEST_MESSAGE),
 });
 
 // ---------------------------------------------------------------------------
@@ -144,7 +150,7 @@ export const PluginSignatureHeadersSchema = z.object({
 const PublishBody = z.object({
   // `quarantine/<submissionId>` is an approved anonymous submission.
   sourceRepository: z.string().refine(
-    (r) => isPluginRepository(r) && !isPublicRepository(r) && (!inQuarantine(r) || isQuarantineRepository(r)),
+    isSignableRepository,
     'sourceRepository must be org-<orgId>/<name>, system/<name> or quarantine/<submissionId>',
   ),
   digest,

@@ -180,15 +180,12 @@ type Destination = NonNullable<Awaited<ReturnType<typeof alertDestinationService
 async function startVerification(
   dest: Destination,
   token: string,
-  caller: { orgId: string; userId: string },
 ): Promise<{ dest: Destination; verificationEmail: AlertVerifyOutcome }> {
   const outcome = await sendAlertVerifyEmail({ orgId: dest.orgId, to: dest.target, verifyUrl: verifyUrlFor(token) });
   if (outcome === 'member') {
-    const verified = await alertDestinationService.update(
-      dest.id,
-      { verifiedAt: new Date(), verifyTokenHash: null, verifyExpiresAt: null },
-      caller,
-    );
+    // By token, not by row id: an edit that replaced the address while the mail
+    // call ran minted a new token, and its address has not been confirmed.
+    const verified = await alertDestinationService.confirmByTokenHash(hashToken(token));
     return { dest: verified ?? dest, verificationEmail: outcome };
   }
   if (outcome === 'failed') logger.warn('Alert destination confirmation mail not sent', { destinationId: dest.id, orgId: dest.orgId });
@@ -288,7 +285,7 @@ export const createAlertDestination = withController('Create alert destination',
       },
       { orgId, userId },
     );
-    const started = pending ? await startVerification(created, pending.token, { orgId, userId }) : null;
+    const started = pending ? await startVerification(created, pending.token) : null;
 
     audit(req, 'alert.destination.create', {
       targetType: 'alert-destination',
@@ -347,7 +344,7 @@ export const updateAlertDestination = withController('Update alert destination',
     { orgId, userId },
   );
   if (!updated) return sendError(res, 404, 'Destination not found');
-  const started = pending ? await startVerification(updated, pending.token, { orgId, userId }) : null;
+  const started = pending ? await startVerification(updated, pending.token) : null;
 
   audit(req, 'alert.destination.update', { targetType: 'alert-destination', targetId: id });
   sendSuccess(res, 200, {
@@ -510,7 +507,7 @@ export const resendAlertDestinationVerification = withController('Resend alert d
   const pending = pendingVerification();
   const updated = await alertDestinationService.update(id, pending.fields, { orgId, userId });
   if (!updated) return sendError(res, 404, 'Destination not found');
-  const started = await startVerification(updated, pending.token, { orgId, userId });
+  const started = await startVerification(updated, pending.token);
 
   audit(req, 'alert.destination.verify.resend', {
     targetType: 'alert-destination',

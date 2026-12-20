@@ -177,25 +177,7 @@ export async function buildAndPush(req: BuildRequest, opts?: { buildkitAddr?: st
 
     logger.info('Building image', { image, buildkitAddr });
 
-    await run('buildctl', [
-      '--addr', buildkitAddr,
-      'build',
-      '--frontend', 'dockerfile.v0',
-      '--local', `context=${req.contextDir}`,
-      '--local', `dockerfile=${path.dirname(path.join(req.contextDir, req.dockerfile))}`,
-      '--opt', `filename=${path.basename(req.dockerfile)}`,
-      // Pin the published plugin image platform (default linux/amd64 = the
-      // CodeBuild runtime). The `FROM` base image must have a matching variant.
-      '--opt', `platform=${PUBLISH_PLATFORM}`,
-      // SLSA provenance, stored in the pushed image index and so covered by the
-      // cosign signature over its digest. `min`, never `max`: max mode records
-      // the build args, and those are free-form uploader input that may carry
-      // credentials — max would publish them to every puller of the image.
-      '--opt', 'attest:provenance=mode=min',
-      ...flagBuildArgs(req.buildArgs),
-      '--output', outputSpec(image, req.registry),
-      '--metadata-file', metadataFile,
-    ], timeoutMs, { DOCKER_CONFIG: dockerConfigDir }, { onLine: opts?.onLine, signal: opts?.signal });
+    await run('buildctl', imageBuildArgs(req, { buildkitAddr, image, metadataFile }), timeoutMs, { DOCKER_CONFIG: dockerConfigDir }, { onLine: opts?.onLine, signal: opts?.signal });
 
     const digest = readBuildDigest(metadataFile);
     await attachSupplyChain({ repository, digest, registry: req.registry, orgId: req.orgId, dockerConfigDir, platform: PUBLISH_PLATFORM }, opts);
@@ -285,19 +267,7 @@ export async function buildAndPushQuarantine(req: QuarantineBuildRequest, opts: 
   try {
     patchDockerfile(req.contextDir, req.dockerfile);
     logger.info('Building quarantined submission image', { image, buildkitAddr: opts.buildkitAddr });
-    await run('buildctl', [
-      '--addr', opts.buildkitAddr,
-      'build',
-      '--frontend', 'dockerfile.v0',
-      '--local', `context=${req.contextDir}`,
-      '--local', `dockerfile=${path.dirname(path.join(req.contextDir, req.dockerfile))}`,
-      '--opt', `filename=${path.basename(req.dockerfile)}`,
-      '--opt', `platform=${PUBLISH_PLATFORM}`,
-      '--opt', 'attest:provenance=mode=min',
-      ...flagBuildArgs(req.buildArgs),
-      '--output', outputSpec(image, req.registry),
-      '--metadata-file', metadataFile,
-    ], opts.timeoutMs, { DOCKER_CONFIG: opts.dockerConfigDir }, { onLine: opts.onLine });
+    await run('buildctl', imageBuildArgs(req, { buildkitAddr: opts.buildkitAddr, image, metadataFile }), opts.timeoutMs, { DOCKER_CONFIG: opts.dockerConfigDir }, { onLine: opts.onLine });
     const digest = readBuildDigest(metadataFile);
     await attachSupplyChain({ repository, digest, registry: req.registry, orgId: SYSTEM_ORG_ID, dockerConfigDir: opts.dockerConfigDir, platform: PUBLISH_PLATFORM }, opts);
     return { fullImage: image, digest, imageSource: 'built', repository: req.repository };
@@ -342,6 +312,32 @@ export async function runQuarantineSmokeTest(
 // -----------------------------------------------------------------------------
 // Internals
 // -----------------------------------------------------------------------------
+
+/** The `buildctl` arguments that build `req`'s Dockerfile and push it as `image`. */
+function imageBuildArgs(
+  req: Pick<BuildRequest, 'contextDir' | 'dockerfile' | 'registry' | 'buildArgs'>,
+  { buildkitAddr, image, metadataFile }: { buildkitAddr: string; image: string; metadataFile: string },
+): string[] {
+  return [
+    '--addr', buildkitAddr,
+    'build',
+    '--frontend', 'dockerfile.v0',
+    '--local', `context=${req.contextDir}`,
+    '--local', `dockerfile=${path.dirname(path.join(req.contextDir, req.dockerfile))}`,
+    '--opt', `filename=${path.basename(req.dockerfile)}`,
+    // Pin the published plugin image platform (default linux/amd64 = the
+    // CodeBuild runtime). The `FROM` base image must have a matching variant.
+    '--opt', `platform=${PUBLISH_PLATFORM}`,
+    // SLSA provenance, stored in the pushed image index and so covered by the
+    // cosign signature over its digest. `min`, never `max`: max mode records
+    // the build args, and those are free-form uploader input that may carry
+    // credentials — max would publish them to every puller of the image.
+    '--opt', 'attest:provenance=mode=min',
+    ...flagBuildArgs(req.buildArgs),
+    '--output', outputSpec(image, req.registry),
+    '--metadata-file', metadataFile,
+  ];
+}
 
 /**
  * Build the `--output` value for buildctl. `registry.insecure=true` tells

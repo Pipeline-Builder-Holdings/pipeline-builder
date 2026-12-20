@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { INTERNAL_SERVICES, isSystemAdmin, normalizeOrgId, requireInternalService, requirePermission, requireSystemAdmin as requireSystemAdminGate, userHasPermission, sendError, ErrorCode, getParam, createLogger, recordAuthzDenial, tagRouteGate } from '@pipeline-builder/api-core';
+import { INTERNAL_SERVICES, isSystemAdmin, normalizeOrgId, requireInternalService, requirePermission, userHasPermission, sendError, ErrorCode, getParam, createLogger, recordAuthzDenial, tagRouteGate } from '@pipeline-builder/api-core';
 import type { Permission } from '@pipeline-builder/api-core';
 import type { Request, Response, NextFunction } from 'express';
 
@@ -9,17 +9,11 @@ const logger = createLogger('authorize-org');
 
 interface AuthorizeOrgOptions {
   /**
-   * If true, only system admins (the `isSuperAdmin` token claim) may access.
-   * If false (default), same-org members OR system admins may access.
-   */
-  requireSystemAdmin?: boolean;
-  /**
-   * Require this permission instead of the superadmin FLAG — for a cross-tenant
-   * route that should be staffable with a Role.
+   * Require this permission instead of same-org membership — for a cross-tenant
+   * route that is staffed with a Role. (A superadmin holds every permission
+   * implicitly, so the flag still passes.)
    *
-   * It replaces `requireSystemAdmin` rather than adding to it: a superadmin
-   * holds every permission implicitly, so the flag still passes. The param
-   * canonicalization above still runs either way, which is why this is an option
+   * The param canonicalization runs either way, which is why this is an option
    * here instead of a middleware swapped in at the route — dropping it made
    * `findOrgWithHierarchy` resolve a mixed-case `:orgId` to "no such org".
    */
@@ -43,18 +37,17 @@ interface AuthorizeOrgOptions {
  * // Same-org or system admin
  * router.get('/:orgId', requireAuth(authOpts), authorizeOrg(), handler);
  *
- * // System admin only
- * router.put('/:orgId', requireAuth(authOpts), authorizeOrg({ requireSystemAdmin: true }), handler);
+ * // Cross-tenant, by permission
+ * router.put('/:orgId', requireAuth(authOpts), authorizeOrg({ permission: 'quotas:manage' }), handler);
  * ```
  */
 export function authorizeOrg(options: AuthorizeOrgOptions = {}) {
-  const { requireSystemAdmin = false, permission, mutates = false } = options;
+  const { permission, mutates = false } = options;
   const permissionGate = permission ? requirePermission(permission) : undefined;
 
-  // Tagged for the route table: the `requireSystemAdmin: true` variant IS the
-  // route's authorization gate (it delegates to api-core's `requireSystemAdmin`
-  // below), so the coverage test must see it. The default variant is a tenancy
-  // check, not a capability gate, and carries no tag.
+  // Tagged for the route table: the `permission` variant IS the route's
+  // authorization gate, so the coverage test must see it. The default variant is
+  // a tenancy check, not a capability gate, and carries no tag.
   return tagRouteGate((req: Request, res: Response, next: NextFunction): void => {
     if (!req.user) {
       return sendError(res, 401, 'Authentication required', ErrorCode.UNAUTHORIZED);
@@ -78,18 +71,10 @@ export function authorizeOrg(options: AuthorizeOrgOptions = {}) {
     req.params.orgId = targetOrgId;
 
     // A cross-tenant route that names a permission delegates to api-core's
-    // permission gate, for the same reason the flag variant delegates below: the
-    // denial goes through the shared `authz.denied` auditor.
+    // permission gate, so a denial goes through the shared `authz.denied` auditor
+    // (wired at boot by wireServiceSecurity) instead of a silent 403.
     if (permissionGate) {
       return permissionGate(req, res, next);
-    }
-
-    // System-admin-only routes delegate to api-core's gate so a denial is
-    // routed through the shared `authz.denied` auditor (wired at boot by
-    // wireServiceSecurity) instead of a silent hand-rolled 403.
-    if (requireSystemAdmin) {
-      if (!isSystemAdmin(req)) logger.warn('Access denied — system admin required', { requestingOrgId, targetOrgId });
-      return requireSystemAdminGate(req, res, next);
     }
 
     // Case-insensitive to tolerate client casing variations (e.g., `ORG-1`
@@ -130,7 +115,7 @@ export function authorizeOrg(options: AuthorizeOrgOptions = {}) {
     next();
   }, ...(permission
     ? [{ kind: 'permission', mode: 'any', permissions: [permission] } as const]
-    : requireSystemAdmin ? [{ kind: 'systemAdmin' } as const] : []));
+    : []));
 }
 
 /**

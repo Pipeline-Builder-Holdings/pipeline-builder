@@ -17,13 +17,12 @@ import { claimPayload, executeClaimNow } from './execution.js';
 import { type RequestMetadata } from './metadata.js';
 import { contractDiff, evaluateAutoRule, specSnapshot, versionBump, vulnDelta, type AutoApprovalContext, type AutoRuleConditions } from './policy.js';
 import { atomically, elevated, listings, plugins, previousVersion, requests, rules, type PluginRow } from './store.js';
-import { isActiveListing } from './util.js';
+import { isActiveListing, payloadOf } from './util.js';
 import { DAY_MS } from '../../helpers/time.js';
 
 const logger = createLogger('ecosystem-auto-approval');
 
 type Req = PluginPublishRequest;
-const payloadOf = (r: Req) => (r.payload ?? {}) as Record<string, unknown>;
 
 // -----------------------------------------------------------------------------
 // Auto-approval rules

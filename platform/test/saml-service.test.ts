@@ -179,6 +179,11 @@ describe('service-provider identity', () => {
     expect(xml).not.toContain('use="encryption"');
   });
 
+  it('never lets the org id in the (public, unvalidated) URL add markup to the metadata', async () => {
+    const xml = await buildSamlMetadata('x"/><Injected a="', { signAuthnRequests: false, encryptAssertions: false });
+    expect(xml).not.toContain('<Injected');
+  });
+
   it('advertises signed requests and the encryption key when the org turns them on', async () => {
     const xml = await buildSamlMetadata(ORG, { signAuthnRequests: true, encryptAssertions: true });
     expect(xml).toContain('AuthnRequestsSigned="true"');
@@ -349,6 +354,21 @@ describe('replay', () => {
 
     const replayed = await solicited({ assertionId: '_fixed-assertion-id' });
     await expect(validateSamlResponse(cfg(), replayed, 's', 's', bound())).rejects.toThrow('SAML_REPLAYED_ASSERTION');
+  });
+
+  it('keeps each org\'s spent ids apart: an id used at one org is not a replay at another', async () => {
+    // An IdP another tenant controls picks its own assertion ids; spending one
+    // there must not refuse a genuine sign-in here.
+    const OTHER = 'org-saml-2';
+    const other = cfg({ orgId: OTHER });
+    const requestId = requestIdFromAuthorizeUrl((await buildSamlAuthorizeRequest(other, 's')).url);
+    const there = goodResponse({
+      inResponseTo: requestId, assertionId: '_same-id', audience: samlSpEntityId(OTHER), destination: samlAcsUrl(OTHER),
+    });
+    await expect(validateSamlResponse(other, there, 's', 's', { expectedRequestId: requestId })).resolves.toMatchObject({ email: 'ada@acme.test' });
+
+    const here = await solicited({ assertionId: '_same-id' });
+    await expect(validateSamlResponse(cfg(), here, 's', 's', bound())).resolves.toMatchObject({ email: 'ada@acme.test' });
   });
 
   it('does not burn the assertion id when verification fails, so a later valid assertion still works', async () => {

@@ -47,7 +47,7 @@ export function rollupSettleHours(): number {
   return pipelineDataConfig.reporting.rollupSettleHours;
 }
 
-/** Rows per rebuild pass. Bounds the statement, not the backlog. */
+/** How many days, newest first, one rollup pass rebuilds. */
 export function rollupBatchDays(): number {
   return pipelineDataConfig.reporting.rollupBatchDays;
 }

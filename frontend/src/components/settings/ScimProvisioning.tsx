@@ -46,6 +46,14 @@ interface ScimKey {
   lastUsedAt: string | null;
 }
 
+type CreatedAccount = Awaited<ReturnType<typeof api.createServiceAccount>>;
+
+/** The new account's id, or the throw that makes a refused create an error. */
+function accountIdOf(created: CreatedAccount): string {
+  if (!created.success || !created.data) throw new Error('Failed to create the SCIM service account');
+  return created.data.serviceAccount.id;
+}
+
 /**
  * SCIM 2.0 provisioning (3b), on the org SSO settings page.
  *
@@ -120,27 +128,27 @@ export function ScimProvisioning({ orgId, readOnly }: { orgId: string; readOnly:
   const [createdAccountId, setCreatedAccountId] = useState<string | null>(null);
 
   /** Step 1 (first use only): the account the key will belong to. */
+  const accountCreated = (id: string) => {
+    setCreatedAccountId(id);
+    // On to step 2, with its own confirmation.
+    setPendingIssue('key');
+    void reload();
+  };
   const createAccountM = useMutation({
-    fn: async (stepUpToken: string) => {
-      const created = await api.createServiceAccount(orgId, {
-        name: SCIM_ACCOUNT_NAME,
-        description: 'SCIM 2.0 provisioning from your identity provider',
-        // No roles: a scoped key carries none anyway, and an unscoped key on a
-        // role-less account can do nothing either.
-        roleIds: [],
-      }, stepUpToken);
-      if (!created.success || !created.data) throw new Error('Failed to create the SCIM service account');
-      return created.data.serviceAccount.id;
-    },
+    fn: async (stepUpToken: string) => accountIdOf(await api.createServiceAccount(orgId, {
+      name: SCIM_ACCOUNT_NAME,
+      description: 'SCIM 2.0 provisioning from your identity provider',
+      // No roles: a scoped key carries none anyway, and an unscoped key on a
+      // role-less account can do nothing either.
+      roleIds: [],
+    }, stepUpToken)),
     scopeKey: orgId,
     errorFallback: 'Failed to create the SCIM service account',
     toast: { error: true },
-    onSuccess: (id) => {
-      setCreatedAccountId(id);
-      // On to step 2, with its own confirmation.
-      setPendingIssue('key');
-      void reload();
-    },
+    onSuccess: accountCreated,
+    // The global dialog replayed the create: carry on from its answer.
+    onStepUpResumed: (replay) => accountCreated(accountIdOf(replay as CreatedAccount)),
+    onStepUpAbandoned: () => setPendingIssue(null),
     onError: () => setPendingIssue(null),
   });
   const createAccount = async (stepUpToken: string) => { await createAccountM.run(stepUpToken); };

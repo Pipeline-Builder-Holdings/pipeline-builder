@@ -22,6 +22,9 @@ import type { ToolchainCanaryMember, ToolchainConsoleRelease, ToolchainGateThres
 import { SetPlatformDefaultFlow } from './SetPlatformDefaultFlow';
 import { shellOwnsRefusal } from './shell-refusal';
 
+/** What the canary route accepts (toolchain console routes' gate query): counts from 1, points 0-100. */
+const thresholdsValid = ({ n, m, t }: ToolchainGateThresholds): boolean => n >= 1 && n <= 100_000 && m >= 1 && m <= 10_000 && t <= 100;
+
 const NO_EFFECT = 'has its own default — canary has no effect';
 
 type Pending = { kind: 'add'; orgId: string } | { kind: 'remove'; member: ToolchainCanaryMember };
@@ -165,8 +168,10 @@ export function ToolchainCanaryPanel({ release, canWrite, onChanged }: Props) {
         <h3 className="flex items-center gap-2 text-sm font-medium text-fg">
           Canary gate
           <Badge color={passes ? 'green' : 'yellow'}>{passes ? 'Passed' : 'Not passed'}</Badge>
-          {applied && <span className="text-xs font-normal text-fg-muted">(with your thresholds)</span>}
+          {applied && !read.error && <span className="text-xs font-normal text-fg-muted">(with your thresholds)</span>}
         </h3>
+        {/* The numbers below are then the last ones read, not the asked-for ones. */}
+        {read.error && <RetryError message={formatError(read.error, 'Could not load the canary')} onRetry={read.refetch} />}
         <ul className="list-disc pl-5 text-sm" data-testid="toolchain-gate-numbers">
           {gateLines(gate).map((l) => <li key={l}>{l}</li>)}
         </ul>
@@ -175,7 +180,7 @@ export function ToolchainCanaryPanel({ release, canWrite, onChanged }: Props) {
           <FormField label="M (orgs)"><Input type="number" min={1} value={th.m} onChange={(e) => setTh('m', e.target.value)} aria-label="Minimum orgs" className="w-24" /></FormField>
           <FormField label="T (points)"><Input type="number" min={0} step="0.5" value={th.t} onChange={(e) => setTh('t', e.target.value)} aria-label="Maximum points over the default" className="w-24" /></FormField>
           <div className="flex items-end gap-2">
-            <Button type="button" size="sm" variant="secondary" disabled={!dirty} onClick={() => setApplied(th)}>Apply thresholds</Button>
+            <Button type="button" size="sm" variant="secondary" disabled={!dirty || !thresholdsValid(th)} onClick={() => setApplied(th)}>Apply thresholds</Button>
             {applied && <Button type="button" size="sm" variant="ghost" onClick={() => setApplied(null)}>Reset to defaults</Button>}
           </div>
         </div>

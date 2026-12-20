@@ -17,6 +17,9 @@ import { DAY_MS } from '../../helpers/time.js';
  */
 export const RELAY_RECIPIENT_CHUNK = MAX_RECIPIENT_RULES;
 
+/** A request's `payload` (jsonb, nullable) as a record. */
+export const payloadOf = (r: Pick<PluginPublishRequest, 'payload'>) => (r.payload ?? {}) as Record<string, unknown>;
+
 /** The first row, or null. */
 export const first = <T>(rows: T[]): T | null => rows[0] ?? null;
 

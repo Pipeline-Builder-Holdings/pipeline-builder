@@ -35,7 +35,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   reportingService: { getReportingSettings: mockGetIncidentSettings },
 }));
 
-const { orgRetentionWindowFromSettings, resolveOrgRetentionWindow, floorFrom, cutRange, retentionOrgIdFor } =
+const { resolveOrgRetentionWindow, floorFrom, cutRange } =
   await import('../src/helpers/retention-cap.js');
 
 /** What a per-org report route does: resolve the window, then cut the query against it. */
@@ -47,50 +47,6 @@ const DAY_MS = 86_400_000;
 const NOW = Date.parse('2026-08-20T00:00:00Z');
 // The env defaults reporting seeds when an org has no per-org override.
 const DEFAULTS = { defaultEventRetentionDays: 30, defaultDoraRetentionDays: 180 };
-
-describe('orgRetentionWindowFromSettings — width cap', () => {
-  it('a default org caps dora at 180 days and events at 30 days', () => {
-    const s = { eventRetentionDays: null, doraRetentionDays: null, ...DEFAULTS };
-    expect(orgRetentionWindowFromSettings(s, 'dora', NOW).maxRangeMs).toBe(180 * DAY_MS);
-    expect(orgRetentionWindowFromSettings(s, 'event', NOW).maxRangeMs).toBe(30 * DAY_MS);
-  });
-
-  it('a `-1` (unlimited) override clamps the width to the 730-day ceiling, never infinity', () => {
-    const s = { eventRetentionDays: -1, doraRetentionDays: -1, ...DEFAULTS };
-    expect(orgRetentionWindowFromSettings(s, 'dora', NOW).maxRangeMs).toBe(730 * DAY_MS);
-    expect(orgRetentionWindowFromSettings(s, 'event', NOW).maxRangeMs).toBe(730 * DAY_MS);
-  });
-
-  it('a bundle-extended override widens the width to that value; an over-ceiling one clamps to 730', () => {
-    expect(orgRetentionWindowFromSettings({ eventRetentionDays: null, doraRetentionDays: 545, ...DEFAULTS }, 'dora', NOW).maxRangeMs).toBe(545 * DAY_MS);
-    expect(orgRetentionWindowFromSettings({ eventRetentionDays: 900, doraRetentionDays: null, ...DEFAULTS }, 'event', NOW).maxRangeMs).toBe(730 * DAY_MS);
-  });
-
-  it('the override wins over the default when both are present', () => {
-    const s = { eventRetentionDays: 90, doraRetentionDays: 365, ...DEFAULTS };
-    expect(orgRetentionWindowFromSettings(s, 'event', NOW).maxRangeMs).toBe(90 * DAY_MS);
-    expect(orgRetentionWindowFromSettings(s, 'dora', NOW).maxRangeMs).toBe(365 * DAY_MS);
-  });
-});
-
-describe('orgRetentionWindowFromSettings — from floor (minFromMs)', () => {
-  it('floors at now − effectiveRetentionDays for a bounded retention', () => {
-    const s = { eventRetentionDays: null, doraRetentionDays: null, ...DEFAULTS };
-    expect(orgRetentionWindowFromSettings(s, 'dora', NOW).minFromMs).toBe(NOW - 180 * DAY_MS);
-    expect(orgRetentionWindowFromSettings(s, 'event', NOW).minFromMs).toBe(NOW - 30 * DAY_MS);
-  });
-
-  it('a `-1` (unlimited) override drops the floor entirely (minFromMs = 0)', () => {
-    const s = { eventRetentionDays: -1, doraRetentionDays: -1, ...DEFAULTS };
-    expect(orgRetentionWindowFromSettings(s, 'dora', NOW).minFromMs).toBe(0);
-    expect(orgRetentionWindowFromSettings(s, 'event', NOW).minFromMs).toBe(0);
-  });
-
-  it('an override floor wins over the default', () => {
-    const s = { eventRetentionDays: 90, doraRetentionDays: null, ...DEFAULTS };
-    expect(orgRetentionWindowFromSettings(s, 'event', NOW).minFromMs).toBe(NOW - 90 * DAY_MS);
-  });
-});
 
 describe('floorFrom', () => {
   const to = '2026-08-20T00:00:00Z';
@@ -182,16 +138,7 @@ describe('resolveOrgRetentionWindow + cutRange (cap + floor)', () => {
   });
 });
 
-describe('retentionOrgIdFor (a team reads its ROOT\'s retention)', () => {
-  it('returns the JWT root for a team caller', () => {
-    expect(retentionOrgIdFor({ user: { organizationId: 'team-1', rootOrganizationId: 'root-1' } }, 'team-1')).toBe('root-1');
-  });
-  it('a flat org is its own root', () => {
-    expect(retentionOrgIdFor({ user: { organizationId: 'acme' } }, 'acme')).toBe('acme');
-  });
-  it('a sysadmin header override reads the TARGET org (claims describe the admin\'s own org)', () => {
-    expect(retentionOrgIdFor({ user: { isSuperAdmin: true, organizationId: 'team-1', rootOrganizationId: 'system' } }, 'team-1')).toBe('team-1');
-  });
+describe('resolveOrgRetentionWindow', () => {
   it('reads the root row for a team through resolveOrgRetentionWindow', async () => {
     mockGetIncidentSettings.mockResolvedValue({ eventRetentionDays: 400, doraRetentionDays: null, ...DEFAULTS });
     await parseOrgReportRange({}, 'team-1', 'event', 'root-1');

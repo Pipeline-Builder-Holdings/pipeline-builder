@@ -10,7 +10,8 @@
  * but someone with DB write access can still delete the NEWEST rows and rewind
  * the in-DB head; what remains is a perfectly valid, shorter chain. An
  * external, immutable record of "chain X had reached seq N with hash H at time
- * T" is what exposes that truncation.
+ * T" is what exposes that truncation. A pass therefore never overwrites a
+ * published head the chain no longer holds: it fails (and alerts) instead.
  *
  * Storage layout (bucket from `AUDIT_HEAD_EXPORT_S3_BUCKET`, created WITH
  * Object Lock — versioning is implied):
@@ -29,7 +30,7 @@
 
 import { createLogger, errorMessage, safeEqual, stableStringify } from '@pipeline-builder/api-core';
 import { config } from '../config/index.js';
-import { auditHmac, PublishedHeadInvalidError, verifyAuditChain, type AuditChainVerifyResult, type PublishedHead } from '../helpers/audit-chain.js';
+import { auditHmac, chainHoldsPublishedHead, PublishedHeadInvalidError, verifyAuditChain, type AuditChainVerifyResult, type PublishedHead } from '../helpers/audit-chain.js';
 import AuditChainHead from '../models/audit-chain-head.js';
 import { incCounter } from '../observability/metrics.js';
 import { s3GetObject, s3PutObject, type S3Target } from '../utils/s3-sigv4.js';
@@ -83,6 +84,42 @@ function lockHeaders(cfg: HeadExportConfig, now: Date): Record<string, string> {
   };
 }
 
+/**
+ * Whether `latest.json` may be replaced by `head`. `superseded`: a concurrent
+ * exporter already published a newer one. THROWS when the chain no longer holds
+ * its published head: overwriting it would erase the only record of the
+ * truncation (a rewound chain grows back past the published seq on its own).
+ *
+ * The check lapses where verify's does — once the published head is older than
+ * the retention window — and an object that fails its signature anchors nothing,
+ * so it is replaced.
+ */
+async function latestHeadState(
+  head: { _id: string; seq: number; exportedSeq?: number },
+  cfg: HeadExportConfig,
+  now: Date,
+): Promise<'replaceable' | 'superseded'> {
+  let published: PublishedHead | null;
+  try {
+    published = await fetchPublishedHead(head._id, cfg);
+  } catch (err) {
+    if (err instanceof PublishedHeadInvalidError) {
+      logger.warn('Published audit head does not verify; replacing it', { chainKey: head._id, error: errorMessage(err) });
+      return 'replaceable';
+    }
+    // A store whose credentials cannot list answers 403, not 404, for a missing
+    // key: expected before the first export, a real failure after it.
+    if (!head.exportedSeq) return 'replaceable';
+    throw err;
+  }
+  if (!published) return 'replaceable';
+  const age = now.getTime() - new Date(published.headCreatedAt).getTime();
+  if (age < config.audit.retentionDays * 86_400_000 && !(await chainHoldsPublishedHead(head._id, published))) {
+    throw new Error(`chain no longer holds its published head (seq ${published.seq}): truncated or rewritten; not overwriting the evidence`);
+  }
+  return published.seq > head.seq ? 'superseded' : 'replaceable';
+}
+
 /** Outcome of one export pass. */
 export interface HeadExportResult {
   exported: number;
@@ -105,10 +142,10 @@ export async function exportAuditChainHeads(
   const target = headExportTarget(cfg);
   if (!target) return result;
 
-  let heads: Array<{ _id: string; seq: number; hash: string; headCreatedAt: Date }>;
+  let heads: Array<{ _id: string; seq: number; hash: string; headCreatedAt: Date; exportedSeq?: number }>;
   try {
     heads = await AuditChainHead.find({ $expr: { $gt: ['$seq', { $ifNull: ['$exportedSeq', 0] }] } })
-      .select('_id seq hash headCreatedAt')
+      .select('_id seq hash headCreatedAt exportedSeq')
       .lean();
   } catch (err) {
     logger.warn('Audit head export scan failed', { error: errorMessage(err) });
@@ -129,6 +166,7 @@ export async function exportAuditChainHeads(
     };
     const body = JSON.stringify({ ...payload, sig: signHead(payload) } satisfies ExportedHead);
     try {
+      if (await latestHeadState(head, cfg, at) === 'superseded') continue;
       const headers = lockHeaders(cfg, at);
       await s3PutObject(target, headKey(cfg.prefix, head._id, `${String(head.seq).padStart(12, '0')}.json`), body, headers);
       await s3PutObject(target, headKey(cfg.prefix, head._id, 'latest.json'), body, headers);

@@ -73,6 +73,9 @@ export interface SessionEndDetail {
 /** `ApiError.code` when a request needed a token refresh that failed transiently. */
 export const SESSION_REFRESH_UNAVAILABLE = 'SESSION_REFRESH_UNAVAILABLE';
 
+/** `ApiError.code` of the refusal to re-send a write under another identity (see `RequestClient.send`). */
+export const SESSION_IDENTITY_CHANGED = 'SESSION_IDENTITY_CHANGED';
+
 /** `/auth/refresh`'s 401 code when the session ran its course (the org's or the
  *  platform's maximum age / idle timeout) — not revoked, not stolen: just over. */
 export const SESSION_EXPIRED_CODE = 'SESSION_EXPIRED';

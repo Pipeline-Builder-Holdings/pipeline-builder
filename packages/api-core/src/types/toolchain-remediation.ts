@@ -17,6 +17,7 @@
  */
 
 import type { PluginRemediationOutcome, PluginRemediationStage, RemediationClearedFinding, RemediationFixMethod, RemediationRemainingFinding } from './plugin-remediation.js';
+import { EXACT_SEMVER_PATTERN } from '../utils/semver.js';
 import type { PluginToolchain } from '../validation/plugin-spec-schema.js';
 
 // -- the operator knob ------------------------------------------------------------
@@ -41,8 +42,6 @@ export const TOOLCHAIN_IMAGE_LABELS: Readonly<Record<keyof PluginToolchain, stri
 };
 
 const TOOLCHAIN_FIELDS = Object.keys(TOOLCHAIN_IMAGE_LABELS) as Array<keyof PluginToolchain>;
-/** The spec schema's exact-semver rule (validation/plugin-spec-schema.ts), without zod. */
-const EXACT_SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
 
 /** The toolchain an image's labels carry, or null when one is missing or not an exact version. */
 export function toolchainFromImageLabels(labels: Readonly<Record<string, string>> | null | undefined): PluginToolchain | null {
@@ -50,7 +49,7 @@ export function toolchainFromImageLabels(labels: Readonly<Record<string, string>
   const out: Partial<PluginToolchain> = {};
   for (const f of TOOLCHAIN_FIELDS) {
     const v = labels[TOOLCHAIN_IMAGE_LABELS[f]];
-    if (typeof v !== 'string' || !EXACT_SEMVER.test(v)) return null;
+    if (typeof v !== 'string' || !EXACT_SEMVER_PATTERN.test(v)) return null;
     out[f] = v;
   }
   return out as PluginToolchain;
@@ -71,7 +70,7 @@ export const PLUGIN_REMEDIATION_KINDS = ['plugin', 'toolchain'] as const;
 export type PluginRemediationKind = typeof PLUGIN_REMEDIATION_KINDS[number];
 
 /** Why a toolchain candidate was refused (the row goes to needs_owner with this as the remaining findings' detail). */
-export const TOOLCHAIN_FIX_REFUSALS = [
+const TOOLCHAIN_FIX_REFUSALS = [
   /** A release's build inputs were never kept (uploaded before the platform kept them). */
   'TOOLCHAIN_INPUTS_MISSING',
   /** The engine produced no candidate for a half that had targeted findings. */

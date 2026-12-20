@@ -131,6 +131,13 @@ export function settledFailureMessage(
   return r.value.message || fallback;
 }
 
+/** What a save that applied only some of its changes says: the form now holds just the failed ones. */
+export function partialSaveMessage(applied: number, failures: readonly string[]): string {
+  return `${applied} change${applied === 1 ? '' : 's'} applied, ${failures.length} failed:\n`
+    + failures.join('\n')
+    + `\nRe-save to retry just the failed change${failures.length === 1 ? '' : 's'}.`;
+}
+
 /** Default toast notification display duration in ms (success / info). */
 export const DEFAULT_TOAST_DURATION_MS = 4000;
 

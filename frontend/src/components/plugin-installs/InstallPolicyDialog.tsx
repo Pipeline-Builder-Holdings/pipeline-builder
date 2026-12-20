@@ -64,6 +64,7 @@ export function InstallPolicyDialog({
     <Modal
       title={title}
       onClose={onClose}
+      busy={busy}
       footer={<ModalFooter onCancel={onClose} onConfirm={() => void submit()} confirmLabel={submitLabel} loading={busy} />}
     >
       <div className="space-y-4">
@@ -96,7 +97,7 @@ export function InstallPolicyDialog({
             ))}
           </Select>
         </FormField>
-        {versions.error && <p className="text-xs text-fg-muted">Couldn&apos;t load the version list; the latest stable version will be used.</p>}
+        {versions.error && <p className="text-xs text-fg-muted">Couldn&apos;t load the version list{version === '' ? '; the latest stable version will be used' : ''}.</p>}
       </div>
     </Modal>
   );

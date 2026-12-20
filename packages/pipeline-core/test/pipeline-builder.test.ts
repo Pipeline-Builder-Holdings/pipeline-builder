@@ -13,8 +13,9 @@
  */
 
 import { jest, describe, it, expect } from '@jest/globals';
-import { App, Stack } from 'aws-cdk-lib';
+import { App, Duration, Stack } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
+import { Role, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
 import { BOOTSTRAP_DIGEST, TEST_AWS_CDK, TEST_CDK_ASSETS, TEST_REGISTRY, bootstrapFixture } from './helpers/bootstrap-fixture.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 import type { BuilderProps } from '../src/pipeline/pipeline-builder.js';
@@ -610,6 +611,40 @@ describe('PipelineBuilder', () => {
       template.resourceCountIs('AWS::CodeStarNotifications::NotificationRule', 0);
       template.hasResourceProperties('AWS::Events::Rule', { EventPattern: Match.objectLike({ source: ['aws.codepipeline'] }) });
     });
+
+    // The check reads a blank as absent and trims an ARN or schedule; the build
+    // must read the same value the check passed.
+    it('reads a blank topic as no topic, as the check does', () => {
+      const { template } = build(baseProps({ global: { [MetadataKeys.NOTIFICATION_TOPIC_ARN]: '' } }));
+      template.resourceCountIs('AWS::CodeStarNotifications::NotificationRule', 0);
+    });
+
+    it('reads a blank event list as the default events', () => {
+      const { template } = build(baseProps({ global: { [MetadataKeys.NOTIFICATION_TOPIC_ARN]: TOPIC, [MetadataKeys.NOTIFICATION_EVENTS]: '' } }));
+      template.resourceCountIs('AWS::CodeStarNotifications::NotificationRule', 1);
+    });
+
+    it('deploys the trimmed ARN and schedule the check accepted', () => {
+      const kms = 'arn:aws:kms:us-east-1:123456789012:key/abcd-1234';
+      const { template } = build(baseProps({
+        schedule: ' rate(1 day) ',
+        global: { [MetadataKeys.ENABLE_METRICS]: 'true', [MetadataKeys.NOTIFICATION_TOPIC_ARN]: `${TOPIC} `, [MetadataKeys.KMS_KEY_ARN]: ` ${kms}` },
+      }));
+      template.hasResourceProperties('AWS::CloudWatch::Alarm', { AlarmActions: [TOPIC] });
+      template.hasResourceProperties('AWS::Events::Rule', { ScheduleExpression: 'rate(1 day)' });
+      expect(JSON.stringify(template.toJSON())).not.toContain(` ${kms}`);
+    });
+  });
+
+  it('keeps a CDK object given as metadata by a programmatic caller', () => {
+    const stack = new Stack(new App(), 'PbTestStack');
+    const role = new Role(stack, 'OwnRole', { assumedBy: new ServicePrincipal('codepipeline.amazonaws.com') });
+    new PipelineBuilder(stack, 'Pb', baseProps({
+      global: { 'aws:cdk:pipelines:codepipeline:role': role, 'aws:cdk:pipelines:codebuildstep:timeout': Duration.minutes(30) } as never,
+    }));
+    const template = Template.fromStack(stack);
+    template.hasResourceProperties('AWS::CodeBuild::Project', { TimeoutInMinutes: 30 });
+    template.hasResourceProperties('AWS::CodePipeline::Pipeline', { RoleArn: { 'Fn::GetAtt': [Match.stringLikeRegexp('OwnRole'), 'Arn'] } });
   });
 
   describe('KMS artifact bucket', () => {

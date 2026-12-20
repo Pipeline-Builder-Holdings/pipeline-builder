@@ -238,8 +238,9 @@ export function classifySubmissionError(err: unknown): SubmissionErrorInfo {
   if (code === 'SUBMISSION_LIMIT' || err.statusCode === 429) {
     return {
       kind: 'limit',
+      // The server names the cap: inspections and submissions have their own, both configurable.
       message: code === 'SUBMISSION_LIMIT'
-        ? 'You have reached the limit of 3 submissions a day for this email address or network. Try again tomorrow.'
+        ? err.message
         : 'Too many requests. Wait a moment and try again.',
       ...(err.retryAfter ? { retryAfter: err.retryAfter } : {}),
     };

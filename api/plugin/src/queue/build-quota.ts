@@ -9,10 +9,11 @@
  * requeue helpers share one implementation without importing each other.
  */
 
-import { createLogger, decrementQuota, PLUGIN_REMEDIATION_JOB_NAME, errorMessage, getServiceAuthHeader, reserveQuota } from '@pipeline-builder/api-core';
+import { createLogger, decrementQuota, errorMessage, getServiceAuthHeader, reserveQuota } from '@pipeline-builder/api-core';
 import type { QuotaReserveResult, QuotaService } from '@pipeline-builder/api-core';
 import type { Job } from 'bullmq';
 
+import { isRemediationJob } from './job-states.js';
 import type { PluginBuildJobData } from '../helpers/plugin-helpers.js';
 
 const logger = createLogger('plugin-build-queue');
@@ -28,7 +29,7 @@ const logger = createLogger('plugin-build-queue');
  */
 export function releasePluginQuota(job: Job<PluginBuildJobData>, quotaService: QuotaService): void {
   // A remediation job reserved no slot (remediation versions don't count toward the plugin quota).
-  if (pluginQuotaExempt(job)) return;
+  if (isRemediationJob(job)) return;
   // A DLQ record whose slot passed to its re-queued job owns nothing to release.
   if (job.data.quotaReleased || job.data.slotHandedOff) return;
   // The version was stored, charged to this slot: the row owns it now (its
@@ -50,6 +51,16 @@ export function releasePluginQuota(job: Job<PluginBuildJobData>, quotaService: Q
 }
 
 /**
+ * What {@link reserveReplaySlot} got. `noSlot` says why no slot was reserved:
+ * the org is at its cap (with the quota the service reported, for the
+ * refusal's details), or the quota service couldn't confirm.
+ */
+export type ReplaySlot =
+  | { quotaReleased: boolean; reservedResetAt?: string; noSlot?: undefined }
+  | { quotaReleased: true; noSlot: 'unavailable' }
+  | { quotaReleased: true; noSlot: 'cap'; quota: QuotaReserveResult['quota'] };
+
+/**
  * Re-reserve a `plugins` quota slot for a fresh build re-enqueue (DLQ replay or
  * failed-build retry). The source job already RELEASED its slot on terminal
  * failure, so a re-run must re-reserve one and hand ownership to the new job.
@@ -65,16 +76,6 @@ export function releasePluginQuota(job: Job<PluginBuildJobData>, quotaService: Q
  *   keeping accounting balanced with no double-credit). Only a SYSTEM ADMIN's
  *   re-enqueue proceeds slot-less; the caller refuses anyone else's.
  */
-/**
- * What {@link reserveReplaySlot} got. `noSlot` says why no slot was reserved:
- * the org is at its cap (with the quota the service reported, for the
- * refusal's details), or the quota service couldn't confirm.
- */
-export type ReplaySlot =
-  | { quotaReleased: boolean; reservedResetAt?: string; noSlot?: undefined }
-  | { quotaReleased: true; noSlot: 'unavailable' }
-  | { quotaReleased: true; noSlot: 'cap'; quota: QuotaReserveResult['quota'] };
-
 export async function reserveReplaySlot(quotaService: QuotaService, orgId: string, authHeader: string, jobId: string): Promise<ReplaySlot> {
   try {
     const reservation = await reserveQuota(quotaService, orgId, 'plugins', authHeader);
@@ -100,13 +101,4 @@ export async function reserveReplaySlot(quotaService: QuotaService, orgId: strin
     logger.warn('Re-enqueue quota reservation failed', { jobId, orgId, error: errorMessage(err) });
     return { quotaReleased: true, noSlot: 'unavailable' };
   }
-}
-
-/**
- * Whether a job holds no `plugins` quota slot by design: a nightly CVE
- * remediation (its fix versions are stored with `quota_reset_at` NULL, so they
- * are never counted and never refunded).
- */
-export function pluginQuotaExempt(job: Pick<Job<unknown>, 'name' | 'data'>): boolean {
-  return job.name === PLUGIN_REMEDIATION_JOB_NAME || (job.data as { kind?: unknown } | undefined)?.kind === 'plugin-remediation';
 }

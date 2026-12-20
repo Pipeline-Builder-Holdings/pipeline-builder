@@ -65,7 +65,6 @@ export type PendingRunRequestStatus = (typeof PENDING_RUN_REQUEST_STATUSES)[numb
 
 /** Delivered and accepted, a runner job still running (deploy / undeploy only): the status poll decides what follows. */
 export const IN_PROGRESS_RUN_REQUEST_STATUSES = ['deploying', 'undeploying'] as const satisfies readonly RunRequestStatus[];
-export type InProgressRunRequestStatus = (typeof IN_PROGRESS_RUN_REQUEST_STATUSES)[number];
 
 /** Nothing further happens after these. */
 export const TERMINAL_RUN_REQUEST_STATUSES = [
@@ -148,7 +147,7 @@ interface RunnerActionSpec {
  * THE runner action catalog: every action's outcomes, gating capability and
  * whether it is recorded as a run request. Everything below is derived from it.
  */
-export const RUNNER_ACTION_SPECS = {
+const RUNNER_ACTION_SPECS = {
   start: { outcomes: ['started'], runRequest: true },
   stop: { outcomes: ['stopped'], runRequest: true },
   probe: { outcomes: ['match', 'no_match'], runRequest: true },
@@ -273,7 +272,7 @@ export type PrefixAllowlistFixDto =
     region: string;
     /**
      * The setup-account command, every value the platform knows filled in
-     * (regions, prefixes, deploys, reporting). setup-account re-states the
+     * (regions, prefixes, deploys, reporting, self-upgrade). setup-account re-states the
      * connector and asks before changing any other setting of its stack.
      */
     command: string;
@@ -296,7 +295,7 @@ export function prefixAllowlistFix(a: {
   homeRegion: string | null;
   regions: readonly string[];
   prefixes: readonly string[];
-  /** What its last pong reported: without `events:1` it was set up with --no-reporting. */
+  /** What its last pong reported: without `events:1` it was set up with --no-reporting, with `upgrade:1` with --self-upgrade. */
   capabilities: readonly string[];
   pipelineName: string;
   runnerOrganization: string;
@@ -317,10 +316,12 @@ export function prefixAllowlistFix(a: {
   const region = a.homeRegion ?? (a.regions.length === 1 ? a.regions[0]! : null);
   if (!region || !AWS_REGION_PATTERN.test(region)) return null;
   // setup-account re-states the connector: without --regions it narrows to the
-  // home region, without --no-reporting it turns reporting on.
+  // home region, without --no-reporting it turns reporting on, without
+  // --self-upgrade it turns self-upgrade off.
   const regions = [region, ...a.regions.filter((r) => r !== region)];
   const command = `${DEPLOY_SETUP_COMMAND} --region ${region}${regions.length > 1 ? ` --regions ${regions.join(',')}` : ''}`
-    + `${a.capabilities.includes('events:1') ? '' : ' --no-reporting'} --account ${a.runnerId} --allowed-prefixes ${prefixes.join(',')}`;
+    + `${a.capabilities.includes('events:1') ? '' : ' --no-reporting'} --account ${a.runnerId} --allowed-prefixes ${prefixes.join(',')}`
+    + `${a.capabilities.includes('upgrade:1') ? ' --self-upgrade' : ''}`;
   return { kind: 'widen', addPrefix, prefixes, awsAccountId: a.awsAccountId, region, command };
 }
 
@@ -400,7 +401,7 @@ export function runnerStackRegion(endpointUrl: string | null | undefined): strin
 }
 
 /** The secret (in the stack region) holding an org's registry pull credential, as `infra store-token --scope registry:push` names it. */
-export function registryPullSecretName(orgId: string): string {
+function registryPullSecretName(orgId: string): string {
   return `pipeline-builder/${orgId}/registry-push`;
 }
 
@@ -443,7 +444,7 @@ export interface EnableDeployLinkDto {
 }
 
 /** The registry pull host (`host` or `host:port`) for a platform base URL, as setup-account derives it; null for no / a malformed URL. */
-export function registryPullHostOf(platformBaseUrl: string | null | undefined): string | null {
+function registryPullHostOf(platformBaseUrl: string | null | undefined): string | null {
   try {
     const u = new URL((platformBaseUrl ?? '').trim());
     return u.host || null;
@@ -470,7 +471,7 @@ export function enableDeployLink(a: {
 }
 
 /** The stack parameters `setup-account --deploy` sets to turn deploys on (the rest keep their defaults). */
-export function enableDeployStackParameters(a: { orgId: string; registryPullHost: string }): Record<string, string> {
+function enableDeployStackParameters(a: { orgId: string; registryPullHost: string }): Record<string, string> {
   return {
     EnableDeploy: 'true',
     RegistryPullHost: a.registryPullHost,
@@ -496,27 +497,6 @@ export function enableDeployConsoleUrl(a: { runnerId: string; region: string; or
   const q = new URLSearchParams({ stackId: runnerStackName(a.runnerId) });
   for (const [k, v] of Object.entries(enableDeployStackParameters(a))) q.set(`param_${k}`, v);
   return `${consoleOrigin(a.region)}/cloudformation/home?region=${encodeURIComponent(a.region)}#/stacks/update/template?${q.toString()}`;
-}
-
-/**
- * The details of a `pong` (beside `outcome`), as a runner sends them — raw:
- * parse `capabilities` / `pipelinePrefixes` with {@link parseRunnerCapabilities}
- * / {@link parsePipelinePrefixes} before storing them.
- */
-export interface RunnerPongDetails {
-  regions?: unknown;
-  /**
-   * The pipeline-manager version COMPILED INTO the runner bundle (never an env
-   * value): what the platform stores as the runner's `version` and compares
-   * with the upgrade target ({@link isNewerStableVersion}). After an upgrade
-   * whose stack update landed but whose code update did not, it still reports
-   * the old version (UPGRADE_VERSION_NOT_REPORTED).
-   */
-  runnerVersion?: unknown;
-  capabilities?: unknown;
-  pipelinePrefixes?: unknown;
-  /** `events:1` only: {@link parseRunnerReporting}. */
-  reporting?: unknown;
 }
 
 /** A 12-digit AWS account id. Stored and shown in plain form (pinning, not secrecy). */
@@ -799,8 +779,6 @@ type CodesIn<C extends RunnerErrorCategory> = { [K in RunnerErrorCode]: (typeof 
 export type RunnerApiErrorCode = CodesIn<'platform'>;
 /** Codes a runner answers with. */
 export type RunnerReplyErrorCode = CodesIn<'runner'>;
-/** Codes the platform records on a request on its own. */
-export type RunnerRecordedErrorCode = CodesIn<'recorded'>;
 
 export const RUNNER_ERROR_CODES = Object.keys(RUNNER_ERRORS) as readonly RunnerErrorCode[];
 const codesIn = <C extends RunnerErrorCategory>(c: C): readonly CodesIn<C>[] =>
@@ -837,10 +815,10 @@ export type RunnerDeliveryFailureClass = (typeof RUNNER_DELIVERY_FAILURE_CLASSES
 // -----------------------------------------------------------------------------
 
 /** The execution states a Stop ends in (normalized: lower-case, no separators). */
-export const STOPPED_EXECUTION_STATUSES = ['stopped', 'canceled', 'cancelled'] as const;
+const STOPPED_EXECUTION_STATUSES = ['stopped', 'canceled', 'cancelled'] as const;
 
 /** Execution states nothing further happens after (normalized: lower-case, no separators). */
-export const TERMINAL_EXECUTION_STATUSES = ['succeeded', 'failed', ...STOPPED_EXECUTION_STATUSES, 'superseded'] as const;
+const TERMINAL_EXECUTION_STATUSES = ['succeeded', 'failed', ...STOPPED_EXECUTION_STATUSES, 'superseded'] as const;
 
 /** An execution state, normalized as both lists spell them. */
 function normalizeExecutionStatus(s: string): string {
@@ -1365,7 +1343,6 @@ export type DeployRequestStatus = (typeof DEPLOY_REQUEST_STATUSES)[number];
 
 /** The statuses of an `undeploy` request row (sent by the platform on purge; nobody cancels one). */
 export const UNDEPLOY_REQUEST_STATUSES = ['queued', 'delivering', 'undeploying', 'undeployed', 'failed', 'expired'] as const satisfies readonly RunRequestStatus[];
-export type UndeployRequestStatus = (typeof UNDEPLOY_REQUEST_STATUSES)[number];
 
 /** A deploy in one of these is THE active deploy of its pipeline (partial unique index `pipeline_run_requests_one_active_deploy_uq`). */
 export const ACTIVE_DEPLOY_STATUSES = ['queued', 'delivering', 'deploying'] as const satisfies readonly DeployRequestStatus[];
@@ -1503,23 +1480,34 @@ export function isDeployJobResultCode(code: unknown): code is DeployJobResultCod
 /** Any code a failed deploy request may record: a deploy result code or a runner catalog code (delivery, refusal). */
 export type DeployErrorCode = RunnerDeployErrorCode | RunnerErrorCode;
 
-/** Runner answers that mean the account's runner setup refused the deploy (fixable there). */
-const ACCOUNT_SETUP_RUNNER_CODES: readonly string[] = ['DEPLOY_NOT_ENABLED', 'RUNNER_REFUSED', 'RUNNER_PERMISSION_DENIED', 'RUNNER_DEPLOY_UNSUPPORTED'];
+/**
+ * Runner answers that mean the account's setup refused the deploy (fixable
+ * there), and whether a Retry can help. `PIPELINE_ALREADY_DEPLOYED` is not
+ * retryable: the platform registers that pipeline instead, so a Retry only
+ * answers ALREADY_DEPLOYED.
+ */
+const ACCOUNT_SETUP_RUNNER_CODES: Readonly<Partial<Record<RunnerErrorCode, { retryable: boolean }>>> = {
+  DEPLOY_NOT_ENABLED: { retryable: true },
+  RUNNER_REFUSED: { retryable: true },
+  RUNNER_PERMISSION_DENIED: { retryable: true },
+  RUNNER_DEPLOY_UNSUPPORTED: { retryable: true },
+  PIPELINE_ALREADY_DEPLOYED: { retryable: false },
+};
 
 /**
  * A failed deploy's class and retryability from its recorded code: the
- * deploy catalog's own; a runner refusal of the setup is `account_setup`; a
- * pipeline already in the runner's account is `account_setup` and not
- * retryable (the platform registers that pipeline instead, so a Retry only
- * answers ALREADY_DEPLOYED); any other runner catalog code (not delivered, bad
- * signature, …) `platform`; an unknown code `unknown`. Null for no code.
+ * deploy catalog's own; a runner refusal of the setup is `account_setup`
+ * ({@link ACCOUNT_SETUP_RUNNER_CODES}); any other runner catalog code (not
+ * delivered, bad signature, …) `platform`; an unknown code `unknown`. Null for
+ * no code.
  */
 export function deployFailureOf(code: string | null | undefined): { failureClass: DeployFailureClass; retryable: boolean } | null {
   if (!code) return null;
   if (isRunnerDeployErrorCode(code)) return { failureClass: RUNNER_DEPLOY_ERRORS[code].class, retryable: RUNNER_DEPLOY_ERRORS[code].retryable };
-  if (code === 'PIPELINE_ALREADY_DEPLOYED') return { failureClass: 'account_setup', retryable: false };
-  if (ACCOUNT_SETUP_RUNNER_CODES.includes(code)) return { failureClass: 'account_setup', retryable: true };
-  if (isRunnerErrorCode(code)) return { failureClass: 'platform', retryable: true };
+  if (isRunnerErrorCode(code)) {
+    const setup = ACCOUNT_SETUP_RUNNER_CODES[code];
+    return setup ? { failureClass: 'account_setup', retryable: setup.retryable } : { failureClass: 'platform', retryable: true };
+  }
   return { failureClass: 'unknown', retryable: true };
 }
 
@@ -1649,7 +1637,6 @@ export const DEPLOY_JOB_ENV = {
   result: 'PB_DEPLOY_RESULT',
   stage: 'PB_DEPLOY_STAGE',
 } as const;
-export type DeployJobEnvName = (typeof DEPLOY_JOB_ENV)[keyof typeof DEPLOY_JOB_ENV];
 
 /** The job's exported variables (read back through BatchGetBuilds by deploy_status). */
 export const DEPLOY_JOB_EXPORTED_VARIABLES = [DEPLOY_JOB_ENV.result, DEPLOY_JOB_ENV.stage] as const;
@@ -1693,25 +1680,6 @@ export function runnerDeployPath(requestId: string, leaf: DeploySessionLeaf): st
   return `/api/pipelines/runner/deploys/${encodeURIComponent(requestId)}/${leaf}`;
 }
 
-// ---- Runner replies to the deploy actions (details beside `outcome`) ----
-
-/** `deploying` / `undeploying` (the build started, or the one already running for this request id). */
-export interface RunnerDeployStartedReply {
-  buildId: string;
-}
-
-/** `deploy_status`: state, stage and result code only — never logs, messages or ARNs. */
-export interface RunnerDeployStatusReply {
-  buildState: DeployBuildState;
-  stage: DeployStage | null;
-  resultCode: DeployJobResultCode | null;
-}
-
-/** `deploy_cancelled` (StopBuild accepted; the final status comes from the poll). */
-export interface RunnerDeployCancelledReply {
-  buildState: DeployBuildState;
-}
-
 // ---- Runner selection and purge ----
 
 /**
@@ -1751,7 +1719,7 @@ export type DeployTargetReason = (typeof DEPLOY_TARGET_REASONS)[number];
  * one, or the only eligible connector), the only usable connector, the
  * caller's last-used one. (`explicit`: the caller named it.)
  */
-export const RUNNER_PICK_SOURCES = ['explicit', 'pipeline_last_deploy', 'source_connection', 'org_default', 'only_usable', 'last_used'] as const;
+const RUNNER_PICK_SOURCES = ['explicit', 'pipeline_last_deploy', 'source_connection', 'org_default', 'only_usable', 'last_used'] as const;
 export type RunnerPickSource = (typeof RUNNER_PICK_SOURCES)[number];
 
 /** The connector (and region) used when the caller names none, and why. */
@@ -1860,7 +1828,6 @@ export const UPGRADE_JOB_ENV = {
   stage: 'PB_UPGRADE_STAGE',
   result: 'PB_UPGRADE_RESULT',
 } as const;
-export type UpgradeJobEnvName = (typeof UPGRADE_JOB_ENV)[keyof typeof UPGRADE_JOB_ENV];
 
 /** The only env overrides the runner passes to the upgrade project's StartBuild. */
 export const UPGRADE_JOB_OVERRIDE_ENV = [UPGRADE_JOB_ENV.requestId, UPGRADE_JOB_ENV.targetVersion] as const;
@@ -2001,7 +1968,6 @@ export const RUNNER_UPGRADE_STATES = ['requested', 'running', 'succeeded', 'fail
 export type RunnerUpgradeState = (typeof RUNNER_UPGRADE_STATES)[number];
 /** At most one upgrade per runner is in one of these (partial unique index). */
 export const IN_FLIGHT_RUNNER_UPGRADE_STATES = ['requested', 'running'] as const satisfies readonly RunnerUpgradeState[];
-export type InFlightRunnerUpgradeState = (typeof IN_FLIGHT_RUNNER_UPGRADE_STATES)[number];
 
 /** How often the platform asks how a running upgrade's build is doing (a signed upgrade_status). */
 export const RUNNER_UPGRADE_POLL_MS = 20_000;
@@ -2081,11 +2047,6 @@ export function runnerUpgradeCommand(a: {
 }
 
 // ---- Runner replies to the upgrade actions (details beside `outcome`) ----
-
-/** `upgrading` (the build started, or the one already running for this request id). */
-export interface RunnerUpgradeStartedReply {
-  buildId: string;
-}
 
 /** `upgrade_status`: state, stage and result code only — never logs, messages or ARNs. */
 export interface RunnerUpgradeStatusReply {
@@ -2465,11 +2426,6 @@ export interface RunnerPublicJwk {
   alg: 'EdDSA';
 }
 
-/** `GET /pipelines/runner/runners/:runnerId/jwks.json`. */
-export interface RunnerJwksDto {
-  keys: RunnerPublicJwk[];
-}
-
 // ---- Register deployment DTOs ----
 
 /** One runner on `GET /pipelines/:pipelineId/register-runners`. Never an account id or a URL. */
@@ -2624,11 +2580,6 @@ export interface DeployRequestDto {
   deadlineAt: string | null;
   /** Where the build logs are in the runner's account ({@link deployLogHint}); null before the runner accepted. */
   logHint: DeployLogHint | null;
-}
-
-/** `POST …/deploys/:requestId/session` body. */
-export interface DeploySessionBody {
-  grant: string;
 }
 
 /** The 200 of `POST …/deploys/:requestId/session` (`Cache-Control: no-store`). */

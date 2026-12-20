@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createLogger, getParam, parsePage, parseQueryString, sendError, sendSuccess } from '@pipeline-builder/api-core';
+import { administeredOrgId } from '../helpers/administered-org.js';
 import { audit } from '../helpers/audit.js';
-import { canManageOrgScope, ensureAuthenticated, forbid, withController } from '../helpers/controller-helper.js';
+import { withController } from '../helpers/controller-helper.js';
 import { incCounter } from '../observability/metrics.js';
 import { DOMAIN_ERROR_MAP } from '../services/org-domain-errors.js';
 import { orgDomainService, VERIFY_RECORD_HOST, VERIFY_RECORD_VALUE } from '../services/org-domain-service.js';
@@ -11,6 +12,7 @@ import { validateBody, addDomainSchema, setDomainModeSchema, setDomainSharingSch
 
 const logger = createLogger('org-domain-controller');
 
+const MANAGE = 'manage an organization you administer';
 
 /** The DNS TXT record the admin must publish to verify a domain. Uses the same
  *  builders the service verifies against so instructions can't drift. */
@@ -32,18 +34,16 @@ function domainView(d: { _id: unknown; domain: string; verified: boolean; verifi
 
 /** GET /organization/:id/domains — list the org's registered domains. */
 export const listOrgDomains = withController('List org domains', async (req, res) => {
-  if (!ensureAuthenticated(req, res)) return;
-  const id = getParam(req.params, 'id')!;
-  if (!(await canManageOrgScope(req, id))) return forbid(req, res, 'org-admin', 'You can only manage an organization you administer');
+  const id = await administeredOrgId(req, res, MANAGE);
+  if (!id) return;
   const domains = await orgDomainService.listDomains(id);
   sendSuccess(res, 200, { domains: domains.map(domainView), entitled: await orgDomainService.isEntitled(id) });
 });
 
 /** POST /organization/:id/domains — register a domain (unverified). */
 export const addOrgDomain = withController('Add org domain', async (req, res) => {
-  if (!ensureAuthenticated(req, res)) return;
-  const id = getParam(req.params, 'id')!;
-  if (!(await canManageOrgScope(req, id))) return forbid(req, res, 'org-admin', 'You can only manage an organization you administer');
+  const id = await administeredOrgId(req, res, MANAGE);
+  if (!id) return;
   const body = validateBody(addDomainSchema, req.body, res);
   if (!body) return;
   const doc = await orgDomainService.addDomain(id, body.domain, req.user!.sub);
@@ -53,9 +53,8 @@ export const addOrgDomain = withController('Add org domain', async (req, res) =>
 
 /** POST /organization/:id/domains/:domainId/verify — confirm ownership via DNS TXT. */
 export const verifyOrgDomain = withController('Verify org domain', async (req, res) => {
-  if (!ensureAuthenticated(req, res)) return;
-  const id = getParam(req.params, 'id')!;
-  if (!(await canManageOrgScope(req, id))) return forbid(req, res, 'org-admin', 'You can only manage an organization you administer');
+  const id = await administeredOrgId(req, res, MANAGE);
+  if (!id) return;
   const domainId = getParam(req.params, 'domainId')!;
   let doc;
   try {
@@ -74,9 +73,8 @@ export const verifyOrgDomain = withController('Verify org domain', async (req, r
 
 /** PATCH /organization/:id/domains/:domainId — set the discovery mode. */
 export const setOrgDomainMode = withController('Set org domain mode', async (req, res) => {
-  if (!ensureAuthenticated(req, res)) return;
-  const id = getParam(req.params, 'id')!;
-  if (!(await canManageOrgScope(req, id))) return forbid(req, res, 'org-admin', 'You can only manage an organization you administer');
+  const id = await administeredOrgId(req, res, MANAGE);
+  if (!id) return;
   const domainId = getParam(req.params, 'domainId')!;
   const body = validateBody(setDomainModeSchema, req.body, res);
   if (!body) return;
@@ -93,9 +91,8 @@ export const setOrgDomainMode = withController('Set org domain mode', async (req
  * before/after.
  */
 export const setOrgDomainSharing = withController('Set org domain team sharing', async (req, res) => {
-  if (!ensureAuthenticated(req, res)) return;
-  const id = getParam(req.params, 'id')!;
-  if (!(await canManageOrgScope(req, id))) return forbid(req, res, 'org-admin', 'You can only manage an organization you administer');
+  const id = await administeredOrgId(req, res, MANAGE);
+  if (!id) return;
   const domainId = getParam(req.params, 'domainId')!;
   const body = validateBody(setDomainSharingSchema, req.body, res);
   if (!body) return;
@@ -112,9 +109,8 @@ export const setOrgDomainSharing = withController('Set org domain team sharing',
 
 /** DELETE /organization/:id/domains/:domainId — remove a domain. */
 export const deleteOrgDomain = withController('Delete org domain', async (req, res) => {
-  if (!ensureAuthenticated(req, res)) return;
-  const id = getParam(req.params, 'id')!;
-  if (!(await canManageOrgScope(req, id))) return forbid(req, res, 'org-admin', 'You can only manage an organization you administer');
+  const id = await administeredOrgId(req, res, MANAGE);
+  if (!id) return;
   const domainId = getParam(req.params, 'domainId')!;
   await orgDomainService.deleteDomain(id, domainId);
   audit(req, 'org.domain.delete', { targetType: 'organization', targetId: id, affectedOrgId: id, details: { domainId } });
@@ -123,9 +119,8 @@ export const deleteOrgDomain = withController('Delete org domain', async (req, r
 
 /** GET /organization/:id/join-requests — pending domain-join requests. */
 export const listOrgJoinRequests = withController('List org join requests', async (req, res) => {
-  if (!ensureAuthenticated(req, res)) return;
-  const id = getParam(req.params, 'id')!;
-  if (!(await canManageOrgScope(req, id))) return forbid(req, res, 'org-admin', 'You can only manage an organization you administer');
+  const id = await administeredOrgId(req, res, MANAGE);
+  if (!id) return;
   // `?status=denied` lists the sticky denials an admin can clear (DELETE below).
   const statusParam = parseQueryString(req.query.status) ?? 'pending';
   if (statusParam !== 'pending' && statusParam !== 'denied') return sendError(res, 400, 'status must be pending or denied');
@@ -146,9 +141,8 @@ export const listOrgJoinRequests = withController('List org join requests', asyn
 
 /** DELETE /organization/:id/join-requests/:reqId — clear a DENIED request so the person may ask again. */
 export const resetOrgJoinRequest = withController('Reset org join request', async (req, res) => {
-  if (!ensureAuthenticated(req, res)) return;
-  const id = getParam(req.params, 'id')!;
-  if (!(await canManageOrgScope(req, id))) return forbid(req, res, 'org-admin', 'You can only manage an organization you administer');
+  const id = await administeredOrgId(req, res, MANAGE);
+  if (!id) return;
   const { userId } = await orgDomainService.resetDeniedJoinRequest(id, getParam(req.params, 'reqId')!);
   audit(req, 'org.join.reset', { targetType: 'user', targetId: userId, affectedOrgId: id });
   sendSuccess(res, 200, { userId }, 'Join request cleared — they may ask again');
@@ -156,9 +150,8 @@ export const resetOrgJoinRequest = withController('Reset org join request', asyn
 
 /** POST /organization/:id/join-requests/:reqId/:decision — approve|deny. */
 export const decideOrgJoinRequest = withController('Decide org join request', async (req, res) => {
-  if (!ensureAuthenticated(req, res)) return;
-  const id = getParam(req.params, 'id')!;
-  if (!(await canManageOrgScope(req, id))) return forbid(req, res, 'org-admin', 'You can only manage an organization you administer');
+  const id = await administeredOrgId(req, res, MANAGE);
+  if (!id) return;
   const reqId = getParam(req.params, 'reqId')!;
   const decision = getParam(req.params, 'decision');
   if (decision !== 'approve' && decision !== 'deny') return sendError(res, 400, 'decision must be approve or deny');

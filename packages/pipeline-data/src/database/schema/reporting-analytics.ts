@@ -46,6 +46,11 @@ import { jsonb } from './jsonb.js';
 export const LEAD_TIME_GAPS = ['no_token', 'rate_limited', 'unsupported_source', 'no_commit_data'] as const;
 export type LeadTimeGap = (typeof LEAD_TIME_GAPS)[number];
 
+/** `reported` as a known gap; anything else (a newer forwarder's reason) is the honest default. */
+export function leadTimeGap(reported: unknown): LeadTimeGap {
+  return LEAD_TIME_GAPS.find((g) => g === reported) ?? 'no_commit_data';
+}
+
 /**
  * How a pipeline came to exist. For the adoption section: an org whose pipelines
  * are all hand-built is a different adoption story from one templating them.

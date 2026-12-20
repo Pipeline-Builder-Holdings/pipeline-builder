@@ -63,6 +63,10 @@ export function FeatureOverridesEditor({
     });
   }, []);
 
+  const saved = () => {
+    setSavedAt(Date.now());
+    onSaved();
+  };
   const save = useMutation({
     fn: async (stepUpToken: string) => {
       // Filter out `undefined` (inherit) and send only the explicit overrides.
@@ -73,10 +77,10 @@ export function FeatureOverridesEditor({
       if (!res.success) throw new Error(res.message || 'Save failed');
     },
     scopeKey: `${userId}:${organizationId ?? ''}`,
-    onSuccess: () => {
-      setSavedAt(Date.now());
-      onSaved();
-    },
+    onSuccess: saved,
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the write: finish here as a direct one does.
+    onStepUpResumed: saved,
   });
   const saving = save.pending;
   const error = save.error;

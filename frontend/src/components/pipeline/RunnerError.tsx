@@ -8,7 +8,7 @@ import { ACCOUNT_CONNECTORS_HREF, connectorHref, isRunnerError, pipelineSourceEd
 
 /** What the banner may add beyond the code: the runner's label and its last
  *  successful delivery, and (discovery) the labels of the runners that were asked. */
-export interface RunnerErrorContext {
+interface RunnerErrorContext {
   runnerLabel?: string | null;
   lastDeliveryAt?: string | null;
   runnersChecked?: string[] | null;

@@ -11,7 +11,7 @@
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { at } from './helpers/at';
 
 const mockDoraComparison = jest.fn<(...a: unknown[]) => Promise<unknown>>();
@@ -154,6 +154,23 @@ describe('DoraReport comparison chips', () => {
     await waitFor(() => expect(mockDoraComparison).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByTestId('delta-chip')).toBeNull();
+  });
+});
+
+describe('marking deployment outcomes', () => {
+  it('each row stays locked until its own outcome is recorded', async () => {
+    const settle: Record<string, () => void> = {};
+    const onMarkOutcome = jest.fn((id: string) => new Promise<void>((r) => { settle[id] = r; }));
+    const row = (id: string) => ({ execution_id: id, status: 'Succeeded', started_at: '2026-11-12T00:00:00Z', ended_at: null }) as never;
+    render(<DoraReport {...baseProps} dora={CURRENT} canMark deployPipelineSelected deployments={[row('e1'), row('e2')]} onMarkOutcome={onMarkOutcome} />);
+    const button = (id: string) => within(screen.getByText(id).closest('tr')!).getByRole('button', { name: 'Mark failed' });
+    fireEvent.click(button('e1'));
+    fireEvent.click(button('e2'));
+    expect(button('e1')).toBeDisabled();
+    expect(button('e2')).toBeDisabled();
+    await act(async () => { settle.e2!(); });
+    expect(button('e1')).toBeDisabled();
+    expect(button('e2')).toBeEnabled();
   });
 });
 

@@ -27,7 +27,7 @@ import { iconFills, monogramColor, monogramLetters } from '@/lib/public-director
 import type { ListingCard } from '@/lib/public-directory/types';
 import { TrustTierBadge } from './TrustTierBadge';
 
-export type IconSize = 'sm' | 'md' | 'lg';
+type IconSize = 'sm' | 'md' | 'lg';
 
 const TILE: Record<IconSize, string> = {
   sm: 'h-8 w-8 rounded-md',

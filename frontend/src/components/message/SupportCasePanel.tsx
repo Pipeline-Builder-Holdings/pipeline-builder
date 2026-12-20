@@ -103,7 +103,9 @@ export function SupportCasePanel({ supportCase, contacts, onChanged, readOnly = 
             <span className="text-fg-muted">Hand over to</span>
             <Select
               aria-label="Hand over to another support contact"
-              defaultValue=""
+              // Always back on the prompt: after a refused handover the same
+              // contact has to be pickable again.
+              value=""
               disabled={locked}
               onChange={(e) => e.target.value && run(() => api.transferSupportCase(supportCase.threadId, e.target.value))}
               className="text-xs"

@@ -14,7 +14,7 @@
 
 import { ErrorCode, refuseForOrgAdminAssurance, sendError, sendSuccess, TOKEN_SCOPES } from '@pipeline-builder/api-core';
 import type { TokenScope } from '@pipeline-builder/api-core';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { audit } from '../helpers/audit.js';
 import { clientInfoOf } from '../helpers/client-info.js';
 import { forbid, requireAuthUserId, withController } from '../helpers/controller-helper.js';
@@ -43,7 +43,7 @@ import { parseExpiresInSeconds } from '../utils/expires-in.js';
  * Returns the effective scope, or `undefined` for "no scope", or `false` when
  * the request would widen or swap the caller's scope.
  */
-function scopeForCaller(req: Parameters<Parameters<typeof withController>[1]>[0], requested: TokenScope | undefined): TokenScope | undefined | false {
+function scopeForCaller(req: Request, requested: TokenScope | undefined): TokenScope | undefined | false {
   const callerScope = (req.user as { scope?: TokenScope } | undefined)?.scope;
   if (!callerScope) return requested;
   if (requested !== undefined && requested !== callerScope) return false;
@@ -68,6 +68,42 @@ function slotAuthContext(slot: { aaguid?: string; aalAssertedBy?: string }): { a
  * declared once instead of in every mint path.
  */
 const ALLOWED_TOKEN_SCOPES = new Set<string>(TOKEN_SCOPES);
+
+/** Longest lifetime a caller may ask for — pipeline-manager's `--expires-days` ceiling. */
+const MAX_EXPIRES_IN = 365 * 24 * 60 * 60;
+
+/** The lifetime and scope a new credential was asked for, with the caller's own
+ *  scope applied. Null when the request was refused (and answered). */
+function requestedCredential(
+  req: Request,
+  res: Response,
+  asked: { expiresIn: unknown; scope: unknown },
+): { expiresIn?: number; scope?: TokenScope } | null {
+  let expiresIn: number | undefined;
+  if (asked.expiresIn !== undefined) {
+    const parsed = parseExpiresInSeconds(asked.expiresIn);
+    if (parsed === null) {
+      sendError(res, 400, 'expiresIn must be a positive integer (seconds)', 'INVALID_EXPIRES_IN');
+      return null;
+    }
+    if (parsed > MAX_EXPIRES_IN) {
+      sendError(res, 400, `expiresIn must not exceed ${MAX_EXPIRES_IN} seconds (365 days)`, 'EXPIRES_IN_TOO_LARGE');
+      return null;
+    }
+    expiresIn = parsed;
+  }
+  if (asked.scope !== undefined && (typeof asked.scope !== 'string' || !ALLOWED_TOKEN_SCOPES.has(asked.scope))) {
+    sendError(res, 400, `scope must be one of: ${[...ALLOWED_TOKEN_SCOPES].join(', ')}`, 'INVALID_TOKEN_SCOPE');
+    return null;
+  }
+  // Validated against ALLOWED_TOKEN_SCOPES (⊆ TokenScope), so the cast is sound.
+  const scope = scopeForCaller(req, asked.scope as TokenScope | undefined);
+  if (scope === false) {
+    forbid(req, res, 'token-scope', 'A scoped token can only mint credentials with the same scope', TOKEN_SCOPE_ESCALATION);
+    return null;
+  }
+  return { ...(expiresIn !== undefined ? { expiresIn } : {}), ...(scope ? { scope } : {}) };
+}
 
 /**
  * Whether a `POST /user/generate-token` request OPENS a new machine credential
@@ -114,33 +150,9 @@ export const generateToken = withController('Generate token', async (req, res) =
   const userId = requireAuthUserId(req, res);
   if (!userId) return;
 
-  // Custom expiry cap matches pipeline-manager CLI's --expires-days 365 ceiling.
-  const MAX_EXPIRES_IN = 365 * 24 * 60 * 60;
-  let expiresIn: number | undefined;
-  if (req.body?.expiresIn !== undefined) {
-    const parsed = parseExpiresInSeconds(req.body.expiresIn);
-    if (parsed === null) {
-      return sendError(res, 400, 'expiresIn must be a positive integer (seconds)', 'INVALID_EXPIRES_IN');
-    }
-    expiresIn = parsed;
-    if (expiresIn > MAX_EXPIRES_IN) {
-      return sendError(res, 400, `expiresIn must not exceed ${MAX_EXPIRES_IN} seconds (365 days)`, 'EXPIRES_IN_TOO_LARGE');
-    }
-  }
-
-  let scope: TokenScope | undefined;
-  if (req.body?.scope !== undefined) {
-    if (typeof req.body.scope !== 'string' || !ALLOWED_TOKEN_SCOPES.has(req.body.scope)) {
-      return sendError(res, 400, `scope must be one of: ${[...ALLOWED_TOKEN_SCOPES].join(', ')}`, 'INVALID_TOKEN_SCOPE');
-    }
-    // Validated against ALLOWED_TOKEN_SCOPES (⊆ TokenScope), so the cast is sound.
-    scope = req.body.scope as TokenScope;
-  }
-  const effectiveScope = scopeForCaller(req, scope);
-  if (effectiveScope === false) {
-    return forbid(req, res, 'token-scope', 'A scoped token can only mint credentials with the same scope', TOKEN_SCOPE_ESCALATION);
-  }
-  scope = effectiveScope;
+  const requested = requestedCredential(req, res, { expiresIn: req.body?.expiresIn, scope: req.body?.scope });
+  if (!requested) return;
+  const { expiresIn, scope } = requested;
 
   // A machine credential is derived only from a person's own session slot —
   // never from an exchanged key token, an impersonation token or a service
@@ -288,32 +300,12 @@ export const createAccessKey = withController('Create access key', async (req, r
   if (!name) return sendError(res, 400, 'name is required', 'INVALID_NAME');
   if (name.length > 100) return sendError(res, 400, 'name must be at most 100 characters', 'INVALID_NAME');
 
-  const MAX_EXPIRES_IN = 365 * 24 * 60 * 60;
   const DEFAULT_EXPIRES_IN = 90 * 24 * 60 * 60;
-  let expiresIn = DEFAULT_EXPIRES_IN;
-  if (req.body?.expiresIn !== undefined) {
-    const parsed = parseExpiresInSeconds(req.body.expiresIn);
-    if (parsed === null) {
-      return sendError(res, 400, 'expiresIn must be a positive integer (seconds)', 'INVALID_EXPIRES_IN');
-    }
-    expiresIn = parsed;
-    if (expiresIn > MAX_EXPIRES_IN) {
-      return sendError(res, 400, `expiresIn must not exceed ${MAX_EXPIRES_IN} seconds (365 days)`, 'EXPIRES_IN_TOO_LARGE');
-    }
-  }
-
-  let scope: TokenScope | undefined;
-  if (req.body?.scope !== undefined && req.body.scope !== null && req.body.scope !== '') {
-    if (typeof req.body.scope !== 'string' || !ALLOWED_TOKEN_SCOPES.has(req.body.scope)) {
-      return sendError(res, 400, `scope must be one of: ${[...ALLOWED_TOKEN_SCOPES].join(', ')}`, 'INVALID_TOKEN_SCOPE');
-    }
-    scope = req.body.scope as TokenScope;
-  }
-  const effectiveScope = scopeForCaller(req, scope);
-  if (effectiveScope === false) {
-    return forbid(req, res, 'token-scope', 'A scoped token can only mint credentials with the same scope', TOKEN_SCOPE_ESCALATION);
-  }
-  scope = effectiveScope;
+  // The key form posts a blank scope for "no scope".
+  const blankScope = req.body?.scope === undefined || req.body.scope === null || req.body.scope === '';
+  const requested = requestedCredential(req, res, { expiresIn: req.body?.expiresIn, scope: blankScope ? undefined : req.body.scope });
+  if (!requested) return;
+  const { expiresIn = DEFAULT_EXPIRES_IN, scope } = requested;
 
   // Like a machine token, a key is derived only from a person's own session:
   // a key minted from another key would outlive that key's revocation.

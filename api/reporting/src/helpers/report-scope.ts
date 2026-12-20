@@ -1,11 +1,11 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { ErrorCode, parseReportInterval, sendBadRequest } from '@pipeline-builder/api-core';
+import { ErrorCode, parseReportInterval, sendBadRequest, retentionOrgIdFor, type RetentionKind } from '@pipeline-builder/api-core';
 import { securityBound } from '@pipeline-builder/pipeline-data';
 import type { Request, Response } from 'express';
 import { parseReportBucket, rollupIds } from './report-helpers.js';
-import { cutRange, resolveOrgRetentionWindow, retentionOrgIdFor, type RetentionKind } from './retention-cap.js';
+import { cutRange, resolveOrgRetentionWindow } from './retention-cap.js';
 
 /** What a per-org report reads: its retention-bounded window and rollup org set. */
 export interface ReportScope {

@@ -9,7 +9,7 @@
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
@@ -120,5 +120,29 @@ describe('admin offers — the totals are read once, the list is filtered', () =
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
     await waitFor(() => expect(listAdminOffers).toHaveBeenLastCalledWith(expect.objectContaining({ orgId: 'acct-7' })));
     expect(getAdminOfferSummary).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the newest filter\'s decisions when an older filter answers last', async () => {
+    const decision = (orgId: string) => ({
+      id: orgId, orgId, status: 'sent', offerType: 'upgrade', source: 'cycle', holdout: false, rationale: [], createdAt: '2026-11-01T00:00:00.000Z',
+    });
+    const answer = (orgId: string) => ({ success: true, data: { ...SUMMARY, offers: [decision(orgId)], total: 1 } });
+    let answerSlow: (v: unknown) => void = () => undefined;
+    listAdminOffers.mockImplementation(((params: { orgId?: string }) => {
+      if (params.orgId === 'acct-slow') return new Promise((resolve) => { answerSlow = resolve; });
+      return Promise.resolve(params.orgId ? answer(params.orgId) : { success: true, data: SUMMARY });
+    }) as AnyFn);
+    render(<AdminOffersPage />);
+    await screen.findByText('No decisions recorded yet.');
+    const filterBy = (orgId: string) => {
+      fireEvent.change(screen.getByLabelText('Filter decisions by account id'), { target: { value: orgId } });
+      fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    };
+    filterBy('acct-slow');
+    filterBy('acct-fast');
+    expect(await screen.findByText('acct-fast')).toBeInTheDocument();
+    await act(async () => { answerSlow(answer('acct-slow')); });
+    expect(screen.getByText('acct-fast')).toBeInTheDocument();
+    expect(screen.queryByText('acct-slow')).not.toBeInTheDocument();
   });
 });

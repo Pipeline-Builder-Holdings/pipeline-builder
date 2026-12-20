@@ -33,7 +33,7 @@ import type { RunnerDeps } from './deps.js';
 import { advanceKeyTransitions, promoteDueKeys, retireDueKeys, sendKeyAgeReminders } from './keys.js';
 import type { RunRequestRow, RunnerRow } from './store.js';
 import {
-  backoffMs, isSystemRequester, NO_MATCH, PENDING_RUNNER_TTL_MS, PENDING_STATUSES, TERMINAL_STATUSES, NOT_YET_VISIBLE_RETRY_MS,
+  backoffMs, isDeployAction, isSystemRequester, NO_MATCH, PENDING_RUNNER_TTL_MS, PENDING_STATUSES, TERMINAL_STATUSES, NOT_YET_VISIBLE_RETRY_MS,
   NOT_YET_VISIBLE_WINDOW_MS, RUN_REQUEST_EXPIRED, RUNNER_NOT_ELIGIBLE, runnerSettings, SYSTEM_PLUGIN_UPGRADE, SYSTEM_RUNNER_PING, UNREACHABLE_AFTER_FAILURES,
 } from './vocabulary.js';
 
@@ -69,7 +69,7 @@ export async function finishRequest(
   // measure requested → accepted exactly instead of estimating it.
   const accepted = (request.action === 'start' && status === 'started') || (request.action === 'stop' && status === 'stopped');
   // A deploy / undeploy also finishes from its running state (the poll, the deadline, a revoke).
-  const deployish = request.action === 'deploy' || request.action === 'undeploy';
+  const deployish = isDeployAction(request.action);
   const from: readonly RunRequestStatus[] = deployish ? [...PENDING_STATUSES, ...IN_PROGRESS_RUN_REQUEST_STATUSES] : PENDING_STATUSES;
   const row = await deps.store.updateRequest(request.id, {
     status,
@@ -118,7 +118,7 @@ async function applyVerdict(deps: RunnerDeps, request: RunRequestRow, runner: Ru
   const now = deps.now();
   if (verdict.kind === 'success') {
     await recordRunnerSuccess(deps, runner, verdict);
-    if (request.action === 'deploy' || request.action === 'undeploy') {
+    if (isDeployAction(request.action)) {
       // Accepted: the build runs; the sweep's deploy_status poll decides what follows.
       await (await import('./deploys.js')).acceptDeploy(deps, request, runner, verdict);
     } else if (request.action === 'probe') {
@@ -143,7 +143,7 @@ async function applyVerdict(deps: RunnerDeps, request: RunRequestRow, runner: Ru
   if (verdict.kind === 'fail') {
     // The runner answered: it is reachable, whatever it said.
     await recordRunnerSuccess(deps, runner, verdict.runnerVersion ? { runnerVersion: verdict.runnerVersion } : {});
-    if (request.action === 'deploy' || request.action === 'undeploy') await (await import('./deploys.js')).onDeployRefused(deps, request, runner, verdict.code);
+    if (isDeployAction(request.action)) await (await import('./deploys.js')).onDeployRefused(deps, request, runner, verdict.code);
     // A LINKED runner that no longer finds the pipeline: the link is stale (the
     // pipeline moved accounts). Clear it and re-discover — once. A re-targeted
     // request is delivered again by THIS job: completing it and enqueueing anew
@@ -401,7 +401,7 @@ export async function processDelivery(deps: RunnerDeps, requestId: string): Prom
     if (!delivering) return { done: true };
     const hint = await hintFor(deps, delivering);
     let deploy: RunDeployClaim | undefined;
-    if (delivering.action === 'deploy' || delivering.action === 'undeploy') {
+    if (isDeployAction(delivering.action)) {
       const row = await deps.store.getDeploy(delivering.id);
       if (!row) {
         await finishRequest(deps, delivering, 'failed', { errorCode: 'RUNNER_ERROR' });

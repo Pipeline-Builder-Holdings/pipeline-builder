@@ -34,8 +34,6 @@
  */
 import { pushFreezeActiveAt } from '@pipeline-builder/api-core';
 
-export { BLOB_GC_WINDOW, pushFreezeActiveAt } from '@pipeline-builder/api-core';
-
 let clock: () => number = () => Date.now();
 
 /** Test hook: pin the clock the freeze reads (pass nothing to restore it). */

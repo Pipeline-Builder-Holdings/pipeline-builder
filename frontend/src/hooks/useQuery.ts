@@ -57,8 +57,8 @@ export function useQuery<T>(
   // window — a later re-run (key change, invalidation) is an ordinary read.
   const [forceTick, setForceTick] = useState(0);
   const forceRef = useRef(false);
-  const runRef = useRef(query?.run);
-  runRef.current = query?.run;
+  const queryRef = useRef(query);
+  queryRef.current = query;
 
   // Re-read when THIS key is invalidated (a mutation, an org switch). Scoped to
   // the key so an unrelated mutation doesn't churn every reader in the tree.
@@ -81,7 +81,9 @@ export function useQuery<T>(
     const force = forceRef.current;
     forceRef.current = false;
     const controller = new AbortController();
-    queryFetch<T>(key, (signal) => runRef.current!(signal), { signal: controller.signal, force, staleMs })
+    queryFetch<T>(key, (signal) => queryRef.current!.run(signal), {
+      signal: controller.signal, force, staleMs, keep: queryRef.current?.keep,
+    })
       .then((value) => {
         setShown({ key, data: value, error: null, loading: false });
       })
@@ -93,7 +95,7 @@ export function useQuery<T>(
         setShown((prev) => ({ key, data: prev.key === key ? prev.data : null, error: toError(err), loading: false }));
       });
     return () => controller.abort();
-    // `run` is read through a ref; the key is the dependency.
+    // The query is read through a ref; the key is the dependency.
   }, [key, active, staleMs, forceTick, epoch]);
 
   const refetch = useCallback(() => {

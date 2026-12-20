@@ -20,11 +20,10 @@
  * arrives with a mix.
  */
 
-import { createLogger, sendError, sendSuccess, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
+import { createLogger, sendSuccess, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
 import { config } from '../config/index.js';
-import { authenticateAlertmanager } from '../helpers/alertmanager-auth.js';
-import { webhookAlerts } from '../helpers/alertmanager-payload.js';
 import { recordAuditEvent } from '../helpers/audit.js';
+import { acceptAutoscaleWebhook, countOutcomes } from '../helpers/autoscale-webhook.js';
 import { withController } from '../helpers/controller-helper.js';
 import { incCounter } from '../observability/metrics.js';
 import { expandClaim, type AutoExpandResult } from '../services/pvc-autoexpand.js';
@@ -38,18 +37,9 @@ const ACTIONABLE = new Set(['PersistentVolumeFillingUp', 'PersistentVolumeCritic
 const CLAIM_NAME = /^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/;
 
 export const pvcAutoExpandWebhook = withController('PVC auto-expand', async (req, res) => {
-  const auth = authenticateAlertmanager('platform', req);
-  if (!auth.ok) {
-    if (auth.reason !== 'no-instances') {
-      logger.warn('PVC auto-expand webhook rejected', { reason: auth.reason });
-    }
-    return sendError(res, auth.status, auth.message);
-  }
-
-  const alerts = webhookAlerts(req.body);
-  if (!alerts) {
-    return sendError(res, 400, 'Invalid webhook payload');
-  }
+  const call = acceptAutoscaleWebhook(req, res, logger, 'PVC auto-expand webhook rejected');
+  if (!call) return;
+  const { instanceId, alerts } = call;
   // Only claims in the namespace ops-center's Role covers (the same one the
   // drift sweep reads), named like a real claim: the labels become metric
   // labels and Redis keys, so anything else must not reach the service.
@@ -86,7 +76,7 @@ export const pvcAutoExpandWebhook = withController('PVC auto-expand', async (req
     if (result.outcome === 'expanded' || result.outcome === 'error') {
       recordAuditEvent({
         action: 'observability.pvc.autoexpand',
-        actorId: `alertmanager:${auth.instance.id}`,
+        actorId: `alertmanager:${instanceId}`,
         orgId: SYSTEM_ORG_ID,
         targetType: 'persistentvolumeclaim',
         targetId: `${result.namespace}/${result.claim}`,
@@ -101,10 +91,6 @@ export const pvcAutoExpandWebhook = withController('PVC auto-expand', async (req
     }
   }
 
-  const summary = results.reduce<Record<string, number>>((acc, r) => {
-    acc[r.outcome] = (acc[r.outcome] ?? 0) + 1;
-    return acc;
-  }, {});
-  logger.info('PVC auto-expand processed', { instance: auth.instance.id, considered: targets.length, ignored, ...summary });
+  logger.info('PVC auto-expand processed', { instance: instanceId, considered: targets.length, ignored, ...countOutcomes(results) });
   sendSuccess(res, 200, { considered: targets.length, ignored, results });
 });

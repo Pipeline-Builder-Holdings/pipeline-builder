@@ -74,7 +74,7 @@ import { schema, type Plugin, type PluginRemediation } from '@pipeline-builder/p
 import AdmZip from 'adm-zip';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 
-import { remainingOf, runRemediationEngine, type EngineOutcome } from './engine.js';
+import { contractOfRecord, remainingOf, runRemediationEngine, type EngineOutcome } from './engine.js';
 import { advisoryIds, countCleared, countStage, sendOwnerRequest } from './lifecycle.js';
 import type { ImageRef, RemediationPorts } from './ports.js';
 import { recordFromRow } from './publish.js';
@@ -188,18 +188,7 @@ function contextPorts(ports: ToolchainPorts, files: ToolchainInputFiles, buildAr
     },
     // A toolchain half's contract is its stored record's: the spec is not a
     // build input the fix may change (verification refuses a changed spec).
-    contractOf: async () => ({
-      pluginType: record.pluginType,
-      commands: record.commands ?? [],
-      installCommands: record.installCommands ?? [],
-      requiredMetadata: record.requiredMetadata ?? [],
-      requiredVars: record.requiredVars ?? [],
-      metadataTypes: record.metadataTypes ?? {},
-      varsTypes: record.varsTypes ?? {},
-      policyEnv: record.policyEnv ?? {},
-      secrets: record.secrets ?? [],
-      env: record.env ?? {},
-    }),
+    contractOf: async () => contractOfRecord(record),
   };
 }
 
@@ -620,7 +609,12 @@ export async function approveToolchainFix(row: PluginRemediation, actor: string,
       plan.push({ half, key, record, gated: null }); // stored by an earlier attempt that crashed before recording it
       continue;
     }
-    const gated = await deps.ports.scan({ orgId: SYSTEM_ORG_ID, name: half.name, digest: half.digest }, record);
+    const gated = await deps.ports.scan({ orgId: SYSTEM_ORG_ID, name: half.name, digest: half.digest }, record).catch(async (err: unknown) => {
+      incCounter(TOOLCHAIN_FIX_METRICS.failures, { stage: 'publish' });
+      logger.error('Toolchain fix candidate could not be re-scanned; it resumes on the next approve or the nightly sweep', { remediationId: row.id, half: half.name, error: errorMessage(err) });
+      await releaseLeaseQuietly();
+      throw err;
+    });
     if (gated.scan.refusal) {
       gateRefusals++;
       const exhausted = gateRefusals >= TOOLCHAIN_FIX_MAX_GATE_REFUSALS;
@@ -762,9 +756,7 @@ export async function rejectToolchainFix(row: PluginRemediation, actor: string, 
     if (cur?.stage === 'awaiting_approval' && cur.toolchainCandidate?.publish) throw stageConflict('being published', { reason: 'PUBLISH_STARTED' });
     throw stageConflict('changing');
   }
-  for (const half of [c.bootstrap, c.cdkSynth]) {
-    if (half.rebuilt) await discardHalf(deps.ports, { orgId: SYSTEM_ORG_ID, name: half.name, digest: half.digest }, row.id);
-  }
+  await discardToolchainCandidate(row, deps.ports);
   countStage('failed', 'rejected');
   countCandidate('rejected');
   auditToolchainFix('toolchain.fix.rejected', done, { ...(reason ? { reason } : {}) }, actor);

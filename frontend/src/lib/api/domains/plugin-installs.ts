@@ -3,7 +3,7 @@
 
 import type { ApiCore } from '../core';
 import { buildQuery, type ProposedByOptions } from '../util';
-import type { ApiResponse } from '@/types';
+import type { ApiResponse, PageInfo } from '@/types';
 import type {
   CatalogEntry, ConsumptionPolicy, CreateInstallBody, InstallPolicyResponse, InstallState, InstallStatusFilter,
   InstallChangeRequestBody, InstallChangeRequestView,
@@ -29,7 +29,7 @@ export function pluginInstallsApi(core: ApiCore) {
     getPluginCatalog: async (
       params?: { q?: string; category?: string; installed?: boolean; limit?: number; offset?: number },
       opts?: { signal?: AbortSignal },
-    ) => core.request<ApiResponse<{ listings: CatalogEntry[]; total: number; limit: number; offset: number; hasMore: boolean }>>(
+    ) => core.request<ApiResponse<{ listings: CatalogEntry[] } & PageInfo>>(
       `/api/plugins/catalog${buildQuery(params)}`,
       { signal: opts?.signal },
     ),

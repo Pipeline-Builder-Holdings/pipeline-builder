@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, AlertOctagon, Info, X } from 'lucide-react';
+import { formatQuotaAmount, quotaAccrual } from '@pipeline-builder/api-core/quota-catalog';
 import api from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { usePolling } from '@/hooks/usePolling';
@@ -31,6 +32,11 @@ function FreeUpStorageLink() {
   );
 }
 
+/** Whether a quota counts what exists now. Nothing about it resets, so a notice must not say that waiting helps. */
+function isStock(type: string | undefined): boolean {
+  return type !== undefined && quotaAccrual(type) === 'stock';
+}
+
 /**
  * "this 3-day period" — the period of the quota being described, which is PER
  * TYPE: the global window for every flow quota but `cpuCredits`, which is
@@ -39,8 +45,11 @@ function FreeUpStorageLink() {
  *
  * A monthly window reads as "monthly" rather than "30-day", because the phrase
  * is what tells a reader this dimension does not share the others'.
+ *
+ * A stock quota (storage, dashboards, rules) has no period to name.
  */
-function periodPhrase(periodDays: number | undefined): string {
+function periodPhrase({ type, periodDays }: QuotaPressure): string {
+  if (isStock(type)) return 'its limit';
   if (!periodDays) return 'this period\'s limit';
   if (periodDays >= 28 && periodDays <= 31) return 'this month\'s limit';
   return `this ${periodDays}-day period's limit`;
@@ -65,7 +74,7 @@ const STYLES: Record<Exclude<QuotaPressureLevel, 'none'>, BannerStyle> = {
     Icon: Info,
     cta: 'View quotas',
     href: USAGE_QUOTAS_HREF,
-    message: (p) => `${p.label} usage at ${p.percent}% of ${periodPhrase(p.periodDays)}.`,
+    message: (p) => `${p.label} usage at ${p.percent}% of ${periodPhrase(p)}.`,
   },
   warning: {
     container: 'bg-warning-bg border-warning-border text-warning-strong',
@@ -79,7 +88,7 @@ const STYLES: Record<Exclude<QuotaPressureLevel, 'none'>, BannerStyle> = {
     Icon: AlertOctagon,
     cta: 'Upgrade tier',
     href: USAGE_BILLING_HREF,
-    message: (p) => `${p.label} quota exceeded (${p.percent}%). New requests will be rejected until reset.`,
+    message: (p) => `${p.label} quota exceeded (${p.percent}%). New requests will be rejected until ${isStock(p.type) ? 'usage drops or the limit is raised' : 'reset'}.`,
   },
 };
 
@@ -201,11 +210,13 @@ export function QuotaExceededNotice({ className = '' }: { className?: string } =
       <AlertOctagon className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
       <span className="flex-1">
         {label ? <strong className="font-medium">{label} quota reached. </strong> : null}
-        {Number.isFinite(resetMs)
-          ? <>Resets {formatDateTime(resetMs)}.</>
-          : detail.message}
+        {isStock(detail.quotaType)
+          ? 'New requests will be rejected until usage drops or the limit is raised.'
+          : Number.isFinite(resetMs)
+            ? <>Resets {formatDateTime(resetMs)}.</>
+            : detail.message}
         {typeof detail.used === 'number' && typeof detail.limit === 'number'
-          ? <span className="tabular-nums"> ({detail.used.toLocaleString()} / {detail.limit.toLocaleString()})</span>
+          ? <span className="tabular-nums"> ({formatQuotaAmount(detail.quotaType ?? '', detail.used)} / {formatQuotaAmount(detail.quotaType ?? '', detail.limit)})</span>
           : null}
       </span>
       <Link href={STYLES.info.href} className="font-medium underline underline-offset-2 hover:no-underline">

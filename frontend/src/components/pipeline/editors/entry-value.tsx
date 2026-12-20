@@ -4,6 +4,16 @@
 import { useTemplateValidation } from '@/hooks/useTemplateValidation';
 import type { MetadataEntry } from '@/types/form-types';
 
+const ENTRY_TYPE_LABELS = {
+  string: 'String',
+  number: 'Number',
+  boolean: 'Boolean',
+} as const satisfies Record<MetadataEntry['type'], string>;
+
+/** The options of an entry's type selector. */
+export const ENTRY_TYPE_OPTIONS = Object.entries(ENTRY_TYPE_LABELS)
+  .map(([type, label]) => <option key={type} value={type}>{label}</option>);
+
 /**
  * Keep a typed entry's value legal for its type (boolean / number).
  *

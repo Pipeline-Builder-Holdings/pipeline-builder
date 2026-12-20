@@ -55,7 +55,7 @@ import { FAILURE_CATEGORY_LABELS, isTeamActionable } from './failure-classifier.
 import { liveExposurePredicate } from './plugin-exposure.js';
 import { elevateRollup, orgScope } from './query-scope.js';
 import { schema } from '../../database/drizzle-schema.js';
-import { anyText } from '../../database/pg-result.js';
+import { anyText, isoOrNull, num, resultRows } from '../../database/pg-result.js';
 import type { FailureCategory } from '../../database/schema/reporting-analytics.js';
 import { withTenantTxRead } from '../../database/tenancy.js';
 
@@ -221,7 +221,7 @@ export async function getPipelineBreakdown(scope: AnalyticsScope, limit = 10): P
     ORDER BY success_pct ASC NULLS LAST, t.runs DESC
     LIMIT ${limit}
   `));
-  return rowsOf(rows).map((r) => ({
+  return resultRows<Record<string, unknown>>(rows).map((r) => ({
     pipelineId: String(r.pipeline_id),
     pipelineName: (r.pipeline_name as string | null) ?? null,
     project: (r.project as string | null) ?? null,
@@ -297,7 +297,7 @@ async function categoryCounts(scope: AnalyticsScope): Promise<Map<FailureCategor
     GROUP BY key
   `));
   const out = new Map<FailureCategory, { count: number }>();
-  for (const r of rowsOf(rows)) out.set(r.category as FailureCategory, { count: num(r.count) });
+  for (const r of resultRows<Record<string, unknown>>(rows)) out.set(r.category as FailureCategory, { count: num(r.count) });
   return out;
 }
 
@@ -328,7 +328,7 @@ async function topPipelinesByCategory(
     WHERE rn <= ${perCategory}
   `));
   const out = new Map<FailureCategory, Array<{ pipelineId: string; pipelineName: string | null; count: number }>>();
-  for (const r of rowsOf(rows)) {
+  for (const r of resultRows<Record<string, unknown>>(rows)) {
     const key = r.category as FailureCategory;
     const list = out.get(key) ?? [];
     list.push({
@@ -456,7 +456,7 @@ export async function getResourceConsumption(scope: AnalyticsScope, limit = 20):
     ORDER BY build_seconds DESC
     LIMIT ${limit}
   `));
-  const list = rowsOf(rows);
+  const list = resultRows<Record<string, unknown>>(rows);
   const total = list.length > 0 ? num(list[0]!.total_build_seconds) : 0;
   return {
     totalBuildSeconds: total,
@@ -476,8 +476,9 @@ export interface PromotionRow {
   commitSha: string;
   /** Environment → when it landed there, in the order it reached them. */
   stops: Array<{ environment: string; deployedAt: string; hoursFromPrevious: number | null }>;
-  /** True when the commit reached a non-production environment and stopped. */
+  /** True when the commit reached a non-production environment and never production. */
   stuck: boolean;
+  /** Production once reached, else the environment it landed in last. */
   furthest: string;
 }
 
@@ -506,7 +507,7 @@ export async function getPromotionView(
   `));
 
   const byCommit = new Map<string, Array<{ environment: string; deployedAt: Date }>>();
-  for (const r of rowsOf(rows)) {
+  for (const r of resultRows<Record<string, unknown>>(rows)) {
     const sha = String(r.commit_sha);
     const list = byCommit.get(sha) ?? [];
     list.push({ environment: String(r.environment), deployedAt: new Date(String(r.deployed_at)) });
@@ -522,8 +523,11 @@ export async function getPromotionView(
         ? null
         : Number(((stop.deployedAt.getTime() - (ordered[i - 1] as { deployedAt: Date }).deployedAt.getTime()) / 3600_000).toFixed(1)),
     }));
-    const furthest = ordered[ordered.length - 1]?.environment ?? '';
-    return { commitSha, stops, furthest, stuck: furthest !== productionEnv };
+    // Production is as far as a commit goes, whatever it reached afterwards (a
+    // hotfix shipped first and back-merged to staging is not stuck).
+    const shipped = ordered.some((stop) => stop.environment === productionEnv);
+    const furthest = shipped ? productionEnv : ordered[ordered.length - 1]?.environment ?? '';
+    return { commitSha, stops, furthest, stuck: !shipped };
   })
     .sort((a, b) => {
       const aLast = a.stops[a.stops.length - 1]?.deployedAt ?? '';
@@ -585,7 +589,7 @@ export async function getOutdatedPlugins(scope: AnalyticsScope, limit = 50): Pro
              r.pipeline_id
     LIMIT ${limit}
   `));
-  const raw = rowsOf(rows);
+  const raw = resultRows<Record<string, unknown>>(rows);
   const list = raw.map((r) => ({
     pipelineId: String(r.pipeline_id),
     pipelineName: (r.pipeline_name as string | null) ?? null,
@@ -656,7 +660,7 @@ export async function getPluginVulnerabilities(scope: AnalyticsScope, limit = 50
     ORDER BY v.critical_count DESC, v.high_count DESC
     LIMIT ${limit}
   `));
-  const raw = rowsOf(rows);
+  const raw = resultRows<Record<string, unknown>>(rows);
   const list = raw.map((r) => ({
     pipelineId: String(r.pipeline_id),
     pipelineName: (r.pipeline_name as string | null) ?? null,
@@ -710,6 +714,7 @@ export async function getAdoption(scope: AnalyticsScope, timeSavedMinutes?: numb
       SELECT DISTINCT pipeline_id, org_id
       FROM execution_daily_rollups
       WHERE org_id ${q.org}
+        AND pipeline_id IN (SELECT id FROM scoped)
         AND day >= ${q.dayFrom}::timestamptz AND day < ${q.dayTo}::timestamptz
         AND stage_name = '' AND runs > 0
     ),
@@ -717,6 +722,7 @@ export async function getAdoption(scope: AnalyticsScope, timeSavedMinutes?: numb
       SELECT DISTINCT pipeline_id
       FROM dora_deployments
       WHERE org_id ${q.org}
+        AND pipeline_id IN (SELECT id FROM scoped)
         AND deployed_at >= ${scope.from}::timestamptz AND deployed_at < ${scope.to}::timestamptz
     )
     SELECT
@@ -728,7 +734,7 @@ export async function getAdoption(scope: AnalyticsScope, timeSavedMinutes?: numb
          FROM (SELECT creation_source, COUNT(*)::int AS n FROM scoped GROUP BY creation_source) s
       ) AS by_source
   `));
-  const r = rowsOf(rows)[0] ?? {};
+  const r = resultRows<Record<string, unknown>>(rows)[0] ?? {};
   const created = num(r.total_pipelines);
   return {
     totalPipelines: created,
@@ -804,7 +810,7 @@ export async function getPipelineStreaks(
     LEFT JOIN last_ok l ON l.pipeline_id = d.pipeline_id
     GROUP BY d.pipeline_id, l.last_success_day
   `));
-  return rowsOf(rows).map((r) => ({
+  return resultRows<Record<string, unknown>>(rows).map((r) => ({
     pipelineId: String(r.pipeline_id),
     consecutiveFailures: num(r.streak),
     lastSuccessAt: r.last_success_day ? new Date(String(r.last_success_day)) : null,
@@ -839,7 +845,7 @@ export async function getUntrackedPipelines(scope: AnalyticsScope): Promise<stri
     SELECT a.pipeline_id FROM active a
     WHERE NOT EXISTS (SELECT 1 FROM tracked t WHERE t.pipeline_id = a.pipeline_id)
   `));
-  return rowsOf(rows).map((r) => String(r.pipeline_id));
+  return resultRows<Record<string, unknown>>(rows).map((r) => String(r.pipeline_id));
 }
 
 /**
@@ -865,7 +871,7 @@ export async function getVulnerablePipelines(scope: AnalyticsScope): Promise<str
       AND critical_count > 0
       AND ${liveExposurePredicate(now)}
   `));
-  return rowsOf(rows).map((r) => String(r.pipeline_id));
+  return resultRows<Record<string, unknown>>(rows).map((r) => String(r.pipeline_id));
 }
 
 /**
@@ -889,30 +895,9 @@ export async function getPipelineConfigChanges(scope: AnalyticsScope): Promise<M
       AND updated_at IS NOT NULL
   `));
   const out = new Map<string, Date>();
-  for (const r of rowsOf(rows)) {
+  for (const r of resultRows<Record<string, unknown>>(rows)) {
     const at = r.updated_at ? new Date(String(r.updated_at)) : null;
     if (at && !Number.isNaN(at.getTime())) out.set(String(r.id), at);
   }
   return out;
-}
-
-// ── Helpers ─────────────────────────────────────────────────────────────────
-
-/** Rows from a raw `execute`, whichever shape the driver returned. */
-function rowsOf(result: unknown): Array<Record<string, unknown>> {
-  if (Array.isArray(result)) return result as Array<Record<string, unknown>>;
-  const rows = (result as { rows?: unknown })?.rows;
-  return Array.isArray(rows) ? rows as Array<Record<string, unknown>> : [];
-}
-
-/** A count from a driver that may hand back a string for a bigint. */
-function num(v: unknown): number {
-  const n = typeof v === 'number' ? v : Number(v ?? 0);
-  return Number.isFinite(n) ? n : 0;
-}
-
-function isoOrNull(v: unknown): string | null {
-  if (!v) return null;
-  const d = v instanceof Date ? v : new Date(String(v));
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }

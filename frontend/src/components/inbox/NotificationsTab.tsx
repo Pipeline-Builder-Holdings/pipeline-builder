@@ -23,7 +23,13 @@ import type { LucideIcon } from 'lucide-react';
 import { MESSAGES_HREF } from '@/lib/tabbed-pages';
 import { plural } from '@/lib/format';
 
-type Severity = 'high' | 'medium' | 'low';
+/** Each severity's sort rank (most urgent first) and dot colour. */
+const SEVERITIES = {
+  high: { rank: 0, dot: 'bg-red-500' },
+  medium: { rank: 1, dot: 'bg-amber-500' },
+  low: { rank: 2, dot: 'bg-blue-500' },
+} as const satisfies Record<string, { rank: number; dot: string }>;
+type Severity = keyof typeof SEVERITIES;
 
 interface InboxItem {
   id: string;
@@ -33,13 +39,6 @@ interface InboxItem {
   severity: Severity;
   icon: LucideIcon;
 }
-
-const SEVERITY_RANK: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
-const SEVERITY_DOT: Record<Severity, string> = {
-  high: 'bg-red-500',
-  medium: 'bg-amber-500',
-  low: 'bg-blue-500',
-};
 
 /** The owned-pipelines join needs ids only — the whole set is drained. */
 const OWNED_FIELDS = ['id'] as const;
@@ -249,7 +248,7 @@ export default function NotificationsTab() {
   // Source order is preserved before the (stable) severity sort.
   const items = useMemo(() => {
     const collected = [pipelineItems, exemptionItems, messageItems, remediationItems].flatMap((r) => r ?? []);
-    return collected.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
+    return collected.sort((a, b) => SEVERITIES[a.severity].rank - SEVERITIES[b.severity].rank);
   }, [pipelineItems, exemptionItems, messageItems, remediationItems]);
 
   // A total failure replaces the list, and a partial one is named above
@@ -311,7 +310,7 @@ export default function NotificationsTab() {
                 return (
                   <li key={item.id}>
                     <Link href={item.href} className="flex items-start gap-3 py-3 hover:bg-surface-muted/40 -mx-2 px-2 rounded-lg transition-colors">
-                      <span role="img" aria-label={`${item.severity} priority`} className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${SEVERITY_DOT[item.severity]}`} />
+                      <span role="img" aria-label={`${item.severity} priority`} className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${SEVERITIES[item.severity].dot}`} />
                       <Icon className="w-4 h-4 mt-0.5 text-fg-subtle shrink-0" />
                       <span className="min-w-0 flex-1">
                         <span className="block text-sm font-medium text-fg break-words">{item.title}</span>

@@ -277,11 +277,11 @@ export const PLUGIN_REMEDIATION_OUTCOMES = [
 export type PluginRemediationOutcome = typeof PLUGIN_REMEDIATION_OUTCOMES[number];
 
 /** How a finding was cleared. */
-export const REMEDIATION_FIX_METHODS = ['rebuild', 'source_patch', 'overlay'] as const;
+const REMEDIATION_FIX_METHODS = ['rebuild', 'source_patch', 'overlay'] as const;
 export type RemediationFixMethod = typeof REMEDIATION_FIX_METHODS[number];
 
 /** Why a finding is left for the owner (each `remaining` entry carries one). */
-export const REMEDIATION_REMAINING_REASONS = [
+const REMEDIATION_REMAINING_REASONS = [
   /** grype reports no fixed version. */
   'no_fix',
   /** The fix needs a bigger library jump than the effective upgrade level allows (`requiredLevel` names it). */
@@ -334,7 +334,7 @@ export const REMEDIATION_REMAINING_REASON_LABELS: Readonly<Record<RemediationRem
 };
 
 /** Why a fix is held for approval even under `mode = apply`. */
-export const REMEDIATION_PROPOSE_REASONS = [
+const REMEDIATION_PROPOSE_REASONS = [
   /** The org's pluginRemediation.mode is `propose`. */
   'org_mode',
   /** A library crosses a major version (major upgrades are propose-only). */
@@ -385,7 +385,7 @@ export const DEFAULT_LIBRARY_UPGRADE_LEVEL: LibraryUpgradeLevel = 'minor';
 
 const LEVEL_RANK: Record<LibraryUpgradeLevel, number> = { patch: 0, minor: 1, major: 2 };
 
-export function isLibraryUpgradeLevel(value: unknown): value is LibraryUpgradeLevel {
+function isLibraryUpgradeLevel(value: unknown): value is LibraryUpgradeLevel {
   return isOneOf(LIBRARY_UPGRADE_LEVELS, value);
 }
 
@@ -661,9 +661,9 @@ export type TeamRemediationRollout = typeof TEAM_REMEDIATION_ROLLOUTS[number];
 export const PIPELINE_REMEDIATION_ELECTIONS = ['inherit', 'off', 'propose', 'apply'] as const;
 export type PipelineRemediationElection = typeof PIPELINE_REMEDIATION_ELECTIONS[number];
 
-export const DEFAULT_PLUGIN_REMEDIATION_MODE: PluginRemediationMode = 'propose';
-export const DEFAULT_ROOT_REMEDIATION_ROLLOUT: PluginRemediationRollout = 'propose';
-export const DEFAULT_TEAM_REMEDIATION_ROLLOUT: TeamRemediationRollout = 'inherit';
+const DEFAULT_PLUGIN_REMEDIATION_MODE: PluginRemediationMode = 'propose';
+const DEFAULT_ROOT_REMEDIATION_ROLLOUT: PluginRemediationRollout = 'propose';
+const DEFAULT_TEAM_REMEDIATION_ROLLOUT: TeamRemediationRollout = 'inherit';
 
 export const isPluginRemediationMode = (v: unknown): v is PluginRemediationMode => isOneOf(PLUGIN_REMEDIATION_MODES, v);
 export const isTeamRemediationRollout = (v: unknown): v is TeamRemediationRollout => isOneOf(TEAM_REMEDIATION_ROLLOUTS, v);
@@ -1165,7 +1165,7 @@ export interface PluginRemediationDto {
   finishedAt: string | null;
 }
 
-export const PLUGIN_DELETE_SKIP_REASONS = ['in_use', 'frozen', 'listed'] as const;
+const PLUGIN_DELETE_SKIP_REASONS = ['in_use', 'frozen', 'listed'] as const;
 export type PluginDeleteSkipReason = typeof PLUGIN_DELETE_SKIP_REASONS[number];
 
 export interface PluginDeleteSkip {
@@ -1208,7 +1208,7 @@ export interface PluginDeleteJobAccepted {
   jobId: string;
 }
 
-export const PLUGIN_DELETE_JOB_STATES = ['running', 'succeeded', 'failed'] as const;
+const PLUGIN_DELETE_JOB_STATES = ['running', 'succeeded', 'failed'] as const;
 export type PluginDeleteJobState = typeof PLUGIN_DELETE_JOB_STATES[number];
 
 /** `GET /plugins/by-name/:name/delete-jobs/:jobId` (`plugins:read`). Kept 24 hours. */

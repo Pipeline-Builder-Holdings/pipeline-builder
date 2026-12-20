@@ -288,3 +288,14 @@ describe('/notifications/confirm', () => {
     expect(at(updatePrefs.mock.calls, 0)[0]).toMatchObject({ notifyPipelineOwners: false, notifyRescan: true });
   });
 });
+
+it('re-sending the external address confirmation keeps the unsaved edits on the card', async () => {
+  const externalEmail = { address: 'sec@vendor.test', verified: false };
+  getPrefs.mockResolvedValue({ success: true, data: { preferences: prefs({ externalEmail }) } });
+  updatePrefs.mockResolvedValue({ success: true, data: { preferences: prefs({ externalEmail }) } });
+  renderCard();
+  fireEvent.change(await screen.findByLabelText(/webhook url/i), { target: { value: 'https://hooks.example.com/new' } });
+  fireEvent.click(screen.getByRole('button', { name: /resend|send.*again/i }));
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Confirmation link sent again'));
+  expect(screen.getByLabelText(/webhook url/i)).toHaveValue('https://hooks.example.com/new');
+});

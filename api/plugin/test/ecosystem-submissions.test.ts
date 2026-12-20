@@ -716,6 +716,48 @@ describe('the quarantine gate pipeline', () => {
     expect(db.tables.plugin_publish_requests ?? []).toEqual([]);
   });
 
+  describe('files the heuristics could not read', () => {
+    const OVERSIZED = 'echo step\n'.repeat(60 * 1024);
+    const run = async (files: Record<string, string>) => {
+      const { useZip } = greenBuild();
+      const zip = goodZip('my-linter', '1.0.0', files);
+      useZip(zip);
+      const { id } = await submitted(zip);
+      const outcome = await pipeline.runSubmissionGates(id);
+      const s = row(id);
+      return {
+        outcome,
+        gate: s.gateReport.gates.find((g: any) => g.id === 'heuristics'),
+        unscanned: s.heuristics.findings.filter((f: any) => f.id === 'file-not-scanned').map((f: any) => [f.path, f.severity]),
+      };
+    };
+
+    it.each([
+      ['a script by extension', 'bin/setup.sh', OVERSIZED],
+      ['a script by shebang', 'bin/setup', `#!/usr/bin/env bash\n${OVERSIZED}`],
+      ['a Dockerfile', 'extra/Dockerfile.dev', OVERSIZED],
+    ])('REGRESSION: %s too large to scan fails the heuristics gate, naming the file', async (_what, file, content) => {
+      const r = await run({ [file]: content });
+      expect(r.outcome).toBe('gate_failed');
+      expect(r.gate).toMatchObject({ ok: false, message: expect.stringContaining(file) });
+      expect(r.unscanned).toEqual([[file, 'high']]);
+    });
+
+    it('other text too large to scan passes the gate but is listed for the moderators', async () => {
+      const r = await run({ 'data/words.txt': OVERSIZED });
+      expect(r.outcome).toBe('queued');
+      expect(r.gate).toMatchObject({ ok: true, message: expect.stringContaining('data/words.txt') });
+      expect(r.unscanned).toEqual([['data/words.txt', 'medium']]);
+    });
+
+    it('a binary, however large, neither fails nor is listed', async () => {
+      const r = await run({ 'bin/tool': `\u0000${OVERSIZED}`, 'logo.png': '\u0089PNG\u0000' });
+      expect(r.outcome).toBe('queued');
+      expect(r.gate).toEqual({ id: 'heuristics', ok: true, message: 'No malware heuristics matched' });
+      expect(r.unscanned).toEqual([]);
+    });
+  });
+
   it.each([
     ['the build fails', { build: 'fail' as const }, 'build'],
     ['the image runs as root', { runAsRoot: true }, 'non_root'],
@@ -947,6 +989,20 @@ describe('claiming a community listing', () => {
     expect((await consoleSvc.requestDetail(moderator('mod-1') as any, request.id)).claimEmailMatch).toBe(false);
     await decisions.approve(moderator('mod-1') as any, request.id, null);
     expect(row(id).status).toBe('approved');
+  });
+
+  it('REGRESSION: a second open claim cannot take the listing from the org whose claim was approved first', async () => {
+    const { listing } = await approvedListing();
+    const rival = db.seed('publishers', { handle: 'rival', ownerOrgId: 'org-rival', displayName: 'Rival', tier: 'verified', termsVersion: '2026-09-21', termsAcceptedAt: new Date() });
+    const claim = { kind: 'claim', target: { listingId: listing.id } };
+    const first = await requestsSvc.submit(tenant() as any, claim as any);
+    const second = await requestsSvc.submit(tenant({ orgId: 'org-rival', userId: 'u-rival' }) as any, claim as any);
+
+    await decisions.approve(moderator('mod-1') as any, first.request.id, null);
+    const owner = listing.publisherId;
+    expect(owner).not.toBe(rival.id);
+    await expect(decisions.approve(moderator('mod-1') as any, second.request.id, null)).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(db.tables.plugin_listings!.find((l) => l.id === listing.id)!.publisherId).toBe(owner);
   });
 
   it('never trusts an unverified account email', async () => {

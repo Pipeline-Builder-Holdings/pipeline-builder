@@ -54,6 +54,8 @@ function waitLabel(seconds: number): string {
 export default function SupportQueuePage() {
   const { isReady, accessDenied, can } = useAuthGuard();
   const toast = useToast();
+  // False only in a read-only session, which may read the queue but change nothing.
+  const canWork = can('support_cases:write');
   const [busy, setBusy] = useState<string | null>(null);
   /** Threads ticked for a bulk action. */
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -149,11 +151,11 @@ export default function SupportQueuePage() {
           <Card>
             <div className="flex flex-wrap items-center gap-3 text-sm">
               <span className="font-medium">{selected.size} selected</span>
-              <Button disabled={busy !== null} onClick={() => bulk('assign', 'me')}>Take all</Button>
-              <Button variant="secondary" disabled={busy !== null} onClick={() => bulk('assign', null)}>
+              <Button readOnly={!canWork} disabled={busy !== null} onClick={() => bulk('assign', 'me')}>Take all</Button>
+              <Button variant="secondary" readOnly={!canWork} disabled={busy !== null} onClick={() => bulk('assign', null)}>
                 Release all
               </Button>
-              <Button variant="secondary" disabled={busy !== null} onClick={() => bulk('close')}>
+              <Button variant="secondary" readOnly={!canWork} disabled={busy !== null} onClick={() => bulk('close')}>
                 Close all
               </Button>
               <button
@@ -197,7 +199,7 @@ export default function SupportQueuePage() {
                 <Select
                   aria-label={`Severity for case ${c.displayNumber}`}
                   value={isMessagePriority(c.severity) ? c.severity : 'normal'}
-                  disabled={busy === c.threadId}
+                  disabled={!canWork || busy === c.threadId}
                   onChange={(e) => act(c.threadId, () => api.setSupportCaseSeverity(c.threadId, e.target.value))}
                   className="text-xs"
                 >
@@ -212,6 +214,7 @@ export default function SupportQueuePage() {
               {c.assignedTo ? (
                 <Button
                   variant="secondary"
+                  readOnly={!canWork}
                   disabled={busy === c.threadId}
                   onClick={() => act(c.threadId, () => api.assignSupportCase(c.threadId, null))}
                 >
@@ -219,6 +222,7 @@ export default function SupportQueuePage() {
                 </Button>
               ) : (
                 <Button
+                  readOnly={!canWork}
                   disabled={busy === c.threadId}
                   onClick={() => act(c.threadId, () => api.assignSupportCase(c.threadId, 'me'))}
                 >

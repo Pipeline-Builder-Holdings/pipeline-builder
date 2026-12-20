@@ -74,7 +74,10 @@ export function RemediationUpgradesPanel({ pipelineId, canWrite, kevSteps = [], 
   const data = read.data;
 
   const [election, setElection] = useState<PipelineRemediationElection>('inherit');
-  useEffect(() => { if (data) setElection(data.election); }, [data]);
+  // Re-seeded when the SAVED election changes, not on every re-read: the refresh
+  // after an Apply or Dismiss must not undo a choice not saved yet.
+  const savedElection = data?.election;
+  useEffect(() => { if (savedElection) setElection(savedElection); }, [savedElection]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 

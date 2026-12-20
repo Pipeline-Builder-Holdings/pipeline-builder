@@ -4,7 +4,7 @@ import { MetadataEntry } from '@/types/form-types';
 import { Button } from '@/components/ui/Button';
 import { useCombobox } from '@/hooks/useCombobox';
 import { useRowIds } from '@/hooks/useRowIds';
-import { coerceEntryValue, TemplateValueHint, useTemplateValueStyle } from './entry-value';
+import { ENTRY_TYPE_OPTIONS, coerceEntryValue, TemplateValueHint, useTemplateValueStyle } from './entry-value';
 import { METADATA_KEY_GROUPS, type MetadataKeyOption } from '@pipeline-builder/api-core/metadata-keys';
 
 /** Props for {@link MetadataEditor}. */
@@ -192,9 +192,7 @@ export default function MetadataEditor({ value, onChange, disabled, label }: Met
               disabled={disabled}
               className="px-2 py-1.5 border border-default rounded-lg text-sm bg-surface text-fg focus:outline-none focus:ring-2 focus:ring-[color:var(--pb-ring)] focus:border-brand transition-colors"
             >
-              <option value="string">String</option>
-              <option value="number">Number</option>
-              <option value="boolean">Boolean</option>
+              {ENTRY_TYPE_OPTIONS}
             </Select>
             {entry.type === 'boolean' ? (
               <Select

@@ -86,15 +86,16 @@ const RULES: Rule[] = [
       /peer dep/, /lockfile.*out of sync/,
     ],
   },
-  {
-    category: 'unit_test',
-    patterns: [/tests? failed/, /assertion(?:error)? failed/, /\d+ (?:tests?|specs?) failed/, /jest.*fail/, /pytest.*failed/],
-    action: /test|spec|jest|pytest|junit/i,
-  },
+  // Before `unit_test`: an action named `integration-test` matches both names.
   {
     category: 'integration_test',
     patterns: [/tests? failed/, /assertion(?:error)? failed/, /connection refused/],
     action: /integration|e2e|smoke|acceptance|contract/i,
+  },
+  {
+    category: 'unit_test',
+    patterns: [/tests? failed/, /assertion(?:error)? failed/, /\d+ (?:tests?|specs?) failed/, /jest.*fail/, /pytest.*failed/],
+    action: /test|spec|jest|pytest|junit/i,
   },
   {
     category: 'security_scan',
@@ -163,12 +164,6 @@ const RULES: Rule[] = [
 ];
 
 /**
- * The category for a failed action.
- *
- * `null` for anything that is not a failure — the caller stores nothing rather
- * than labelling a success, so a category's presence always means "this broke".
- */
-/**
  * The synth's structured refusal codes (`PB_SYNTH_FAILURE`, lifted by the events
  * Lambda into `detail.pbFailure.code`) and what each means. A plugin the org
  * can't resolve — not installed, blocked by policy, unavailable, deleted, an
@@ -193,6 +188,12 @@ const FAILURE_CODE_CATEGORIES: Readonly<Record<string, FailureCategory>> = {
 /** {@link FAILED_EVENT_STATUSES}, matched case-insensitively (producers vary in case). */
 const FAILED_STATUSES: ReadonlySet<string> = new Set(FAILED_EVENT_STATUSES);
 
+/**
+ * The category for a failed action.
+ *
+ * `null` for anything that is not a failure — the caller stores nothing rather
+ * than labelling a success, so a category's presence always means "this broke".
+ */
 export function classifyFailure(input: {
   status: string;
   errorMessage?: string | null;

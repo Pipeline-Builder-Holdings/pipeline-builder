@@ -191,6 +191,17 @@ describe('Official catalog fix → listing version → tenant installs', () => {
     expect(db.tables.plugin_publish_requests!.filter((r) => r.kind === 'new_version')).toHaveLength(1);
   });
 
+  it('REGRESSION: a rollout that finished before its start was answered stays done', async () => {
+    const { fix, remediation } = officialFix();
+    pipelinePost.mockImplementationOnce(async (path, body) => {
+      // Nothing to move: the pipeline service's `done` report lands first.
+      db.tables.plugin_remediations![0]!.stage = 'done';
+      return { statusCode: 200, headers: {}, body: { data: { remediationId: /plugin-remediations\/([^/]+)\//.exec(path)![1]!, created: true, orgDefault: null, counts: Object.fromEntries(PIPELINE_REMEDIATION_UPGRADE_STATES.map((s) => [s, 0])) }, _sent: body } };
+    });
+    await fixes.openOfficialListingFix({ remediationId: remediation.id, toPluginId: fix.id, toVersion: '1.0.1', digest: DIGEST_A });
+    expect(db.tables.plugin_remediations![0]).toMatchObject({ stage: 'done' });
+  });
+
   it('leaves a fix that fails the ecosystem vulnerability gate for a manager, and starts no rollout', async () => {
     const { fix, remediation } = officialFix({ vulnHigh: 3 });
     const out = await fixes.openOfficialListingFix({ remediationId: remediation.id, toPluginId: fix.id, toVersion: '1.0.1', digest: DIGEST_A });

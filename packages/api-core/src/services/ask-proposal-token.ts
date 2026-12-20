@@ -49,7 +49,7 @@ import {
 import { decodeJwtHeader } from '../utils/jwk.js';
 
 /** The `type` claim that makes a token a proposal token and nothing else. */
-export const ASK_PROPOSAL_TOKEN_TYPE = 'ask_proposal';
+const ASK_PROPOSAL_TOKEN_TYPE = 'ask_proposal';
 
 /** The one service whose key may sign a proposal token. */
 export const ASK_PROPOSAL_SIGNER = 'ask-agent';
@@ -92,7 +92,7 @@ export interface AskProposalGrant {
  * - `keys_unavailable` the key bundle could not be read (answered 503, retryable)
  * - `foreign_proposer` the proposer header names anyone but the agent
  */
-export const ASK_PROVENANCE_REFUSAL_REASONS = [
+const ASK_PROVENANCE_REFUSAL_REASONS = [
   'missing', 'malformed', 'expired', 'bad_signature', 'wrong_signer', 'mismatch', 'keys_unavailable', 'foreign_proposer',
 ] as const;
 export type AskProvenanceRefusal = typeof ASK_PROVENANCE_REFUSAL_REASONS[number];

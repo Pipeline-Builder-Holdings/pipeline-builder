@@ -14,6 +14,7 @@ import type { Request, Response, RequestHandler } from 'express';
 import { getContext } from './get-context.js';
 import type { RequestContext } from './request-types.js';
 import { safeErrorForLog } from './safe-error.js';
+import { sendAppError } from './send-app-error.js';
 
 const logger = createLogger('route-wrapper');
 
@@ -108,14 +109,7 @@ export function withRoute(
         return;
       }
 
-      if (error instanceof AppError) {
-        const status = error.statusCode >= 400 && error.statusCode < 600
-          ? error.statusCode
-          : 500;
-        return error.details === undefined
-          ? sendError(res, status, error.message, error.code)
-          : sendError(res, status, error.message, error.code, error.details);
-      }
+      if (error instanceof AppError) return sendAppError(res, error);
 
       // Unhandled error → 500. NEVER echo the raw message to the client: DB driver
       // errors carry the SQL + bound params, and CrudService deliberately lets them

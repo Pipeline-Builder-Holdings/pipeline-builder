@@ -91,18 +91,26 @@ export function SessionsSection({ readOnly }: { readOnly: boolean }) {
   const [revoking, setRevoking] = useState<string | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
 
+  const signedOut = (session: SessionMeta) => {
+    toast.success(session.kind === 'machine' ? 'Credential will no longer renew' : 'Device signed out');
+    void reload();
+  };
+  const revokeOne = useMutation({
+    fn: async (session: SessionMeta, stepUpToken: string) => {
+      const res = await api.revokeSession(session.id, stepUpToken);
+      if (!res.success) throw new Error('Failed to revoke session');
+    },
+    errorFallback: 'Failed to revoke session',
+    toast: { error: true },
+    onSuccess: (_res, session) => signedOut(session),
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the revoke: the list has to drop the row then too.
+    onStepUpResumed: (_replay, session) => signedOut(session),
+  });
   const executeRevoke = async (session: SessionMeta, stepUpToken: string) => {
     setRevoking(session.id);
     try {
-      const res = await api.revokeSession(session.id, stepUpToken);
-      if (res.success) {
-        toast.success(session.kind === 'machine' ? 'Credential will no longer renew' : 'Device signed out');
-        void reload();
-      } else {
-        toast.error('Failed to revoke session');
-      }
-    } catch (err) {
-      toast.error(formatError(err, 'Failed to revoke session'));
+      await revokeOne.run(session, stepUpToken);
     } finally {
       setRevoking(null);
     }
@@ -114,6 +122,7 @@ export function SessionsSection({ readOnly }: { readOnly: boolean }) {
     errorFallback: 'Failed to revoke tokens',
     toast: { success: 'Signed out everywhere. This tab has a fresh token.', error: true },
     onSuccess: () => { void reload(); },
+    onStepUpResumed: () => { void reload(); },
   });
   const revokingAll = revokeAll.pending;
   const executeRevokeAll = revokeAll.run;

@@ -27,6 +27,7 @@ jest.unstable_mockModule('../src/services/notification-service.js', () => ({
   touchLastDigestAt,
 }));
 
+const { MESSAGE_INTERNAL, parseContractBody } = await import('@pipeline-builder/api-core');
 const { isDigestDue, buildDigest, flushOrg } = await import('../src/helpers/digest-scheduler.js');
 const { config } = await import('../src/config.js');
 const DIGEST_PAGE_SIZE = config.digest.pageSize;
@@ -71,6 +72,18 @@ describe('buildDigest', () => {
   it('priority is high when any entry is high/urgent, else normal', () => {
     expect(buildDigest('o1', [entry('x', 'normal'), entry('y', 'urgent')] as any).priority).toBe('high');
     expect(buildDigest('o1', [entry('x', 'normal')] as any).priority).toBe('normal');
+  });
+
+  it('a full page still fits what the message service accepts, saying how many it left out', () => {
+    const page = Array.from({ length: DIGEST_PAGE_SIZE }, (_, i) => entry(`Compliance violation: pipeline "team-service-${i}" blocked`, 'high'));
+    const d = buildDigest('o1', page as any);
+    expect(parseContractBody(MESSAGE_INTERNAL.notify, {
+      body: { recipientOrgId: 'o1', subject: d.subject, content: d.body, priority: d.priority },
+    })).toMatchObject({ ok: true });
+    const listed = d.body.split('\n').filter((l) => l.startsWith('- ')).length;
+    expect(listed).toBeGreaterThan(100);
+    expect(d.body).toContain(`…and ${DIGEST_PAGE_SIZE - listed} more.`);
+    expect((d.payload as { count: number }).count).toBe(DIGEST_PAGE_SIZE);
   });
 
   it('singularises the subject for a single entry', () => {

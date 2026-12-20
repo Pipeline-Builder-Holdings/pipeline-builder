@@ -25,7 +25,7 @@ import {
   MONOGRAM_PALETTE, contrastRatio, iconFills, monogramColor, monogramLetters,
 } from '../src/lib/public-directory/icon-colors';
 import { highlightSegments } from '../src/lib/public-directory/highlight';
-import { directoryHref, isFilteredQuery, parseDirectoryQuery, withParam } from '../src/lib/public-directory/query';
+import { directoryHref, isFilteredQuery, parseDirectoryQuery, toSearchString, withParam } from '../src/lib/public-directory/query';
 import { renderSitemap } from '../src/lib/public-directory/sitemap';
 import { pluginJsonLd, vendorDisclaimer } from '../src/lib/public-directory/listing';
 import { formatCount } from '../src/components/public-directory/ListingCardView';
@@ -222,5 +222,18 @@ describe('formatCount', () => {
   it('rolls a count that rounds up into the next unit', () => {
     expect(formatCount(999_960)).toBe('1M');
     expect(formatCount(999_999)).toBe('1M');
+  });
+});
+
+describe('the "(none)" facet', () => {
+  it('filters license and compute type by the name the facets give the empty bucket', () => {
+    const query = parseDirectoryQuery({ license: '(none)', computeType: '(none)' });
+    expect(query).toEqual({ license: '(none)', computeType: '(none)' });
+    // The link a click builds reads back as the same filter.
+    expect(parseDirectoryQuery(Object.fromEntries(new URLSearchParams(toSearchString(query))))).toEqual(query);
+  });
+
+  it('is that exact name only, and only for those two', () => {
+    expect(parseDirectoryQuery({ license: '(MIT)', computeType: '(none)x', category: '(none)', cursor: '(none)' })).toEqual({});
   });
 });

@@ -26,7 +26,7 @@ import { CoreConstants } from '@pipeline-builder/pipeline-core';
 import { Router } from 'express';
 import { z } from 'zod';
 import { checkPipelineUpdateCompliance, isComplianceRelevantUpdate } from '../helpers/pipeline-update-compliance.js';
-import { alignPipelineUpdateIdentity, auditedChanges, buildPipelineUpdateData, complianceBlockedDetails, createElectionRefusal, createOnePipeline, pipelineUpdateIdentityRefusal, pluginWarningsField, preparePipelineCreate, validatePipelineWrite } from '../helpers/pipeline-write.js';
+import { alignPipelineUpdateIdentity, auditedChanges, buildPipelineUpdateData, complianceBlockedDetails, createElectionRefusal, createOnePipeline, pipelineUpdateIdentityRefusal, pluginWarningsField, preparePipelineCreate, validatePipelineWrite, type PipelineWriteCheck, type PreparedPipelineCreate } from '../helpers/pipeline-write.js';
 import { recordPipelineResolution } from '../helpers/plugin-contract-check.js';
 import type { PluginWarning } from '../helpers/plugin-save-check.js';
 import { electionRefusal } from '../helpers/remediation-settings.js';
@@ -94,46 +94,49 @@ export function createBulkPipelineRoutes(quotaService: QuotaService): Router {
       errors: Array<{ index: number; error: string; code?: string; details?: Record<string, unknown> }>;
     } = { created: 0, updated: 0, failed: 0, items: [], errors: [] };
 
-    for (let i = 0; i < pipelines.length; i++) {
-      const raw = pipelines[i];
+    const fail = (index: number, error: string, extra: { code?: string; details?: Record<string, unknown> } = {}): void => {
+      results.failed++;
+      results.errors.push({ index, error, ...extra });
+    };
 
+    for (let i = 0; i < pipelines.length; i++) {
       // Per-item schema validation (matches single-create semantics).
-      const parsed = PipelineCreateSchema.safeParse(raw);
+      const parsed = PipelineCreateSchema.safeParse(pipelines[i]);
       if (!parsed.success) {
-        results.failed++;
-        results.errors.push({ index: i, error: parsed.error.message });
+        fail(i, parsed.error.message);
         continue;
       }
       const body = parsed.data;
 
-      // Per-item templates + plugin contracts, before any quota is reserved.
-      const check = await validatePipelineWrite(body, orgId, req.user?.parentOrganizationId);
-      if (check.rejection) {
-        results.failed++;
-        const { message, code, details } = check.rejection;
-        results.errors.push({ index: i, error: message, ...(code ? { code } : {}), ...(details ? { details } : {}) });
-        continue;
-      }
-
-      let prepared: Awaited<ReturnType<typeof preparePipelineCreate>>;
+      // Everything checked before any quota is reserved. A check that THROWS (a
+      // plugin or settings read down) fails its own item: a 500 here would hide
+      // the items already saved.
+      let check: PipelineWriteCheck;
+      let prepared: PreparedPipelineCreate;
       try {
-        prepared = await preparePipelineCreate(req, body, orgId, { upsert });
-      } catch (err) {
-        results.failed++;
-        results.errors.push({ index: i, error: errorMessage(err) });
-        continue;
-      }
-      if ('rejection' in prepared) {
-        results.failed++;
-        results.errors.push({ index: i, error: prepared.rejection.message });
-        continue;
-      }
+        // Per-item templates + plugin contracts.
+        check = await validatePipelineWrite(body, orgId, req.user?.parentOrganizationId);
+        if (check.rejection) {
+          const { message, code, details } = check.rejection;
+          fail(i, message, { ...(code ? { code } : {}), ...(details ? { details } : {}) });
+          continue;
+        }
 
-      // The item's plugin security fixes election — single-create's rule.
-      const electionRejection = await createElectionRefusal(body, prepared, orgId, req.user?.parentOrganizationId);
-      if (electionRejection) {
-        results.failed++;
-        results.errors.push({ index: i, error: electionRejection.message });
+        const identity = await preparePipelineCreate(req, body, orgId, { upsert });
+        if ('rejection' in identity) {
+          fail(i, identity.rejection.message);
+          continue;
+        }
+        prepared = identity;
+
+        // The item's plugin security fixes election — single-create's rule.
+        const electionRejection = await createElectionRefusal(body, prepared, orgId, req.user?.parentOrganizationId);
+        if (electionRejection) {
+          fail(i, electionRejection.message);
+          continue;
+        }
+      } catch (err) {
+        fail(i, errorMessage(err));
         continue;
       }
 
@@ -149,13 +152,9 @@ export function createBulkPipelineRoutes(quotaService: QuotaService): Router {
 
         if (outcome.status !== 'saved') {
           slot.refund();
-          results.failed++;
-          results.errors.push({
-            index: i,
-            error: outcome.status === 'blocked'
-              ? `Compliance blocked: ${outcome.violations.map(v => v.message).join('; ')}`
-              : outcome.error,
-          });
+          fail(i, outcome.status === 'blocked'
+            ? `Compliance blocked: ${outcome.violations.map(v => v.message).join('; ')}`
+            : outcome.error);
           return;
         }
 
@@ -170,20 +169,13 @@ export function createBulkPipelineRoutes(quotaService: QuotaService): Router {
           slot.refund();
         }
         results.items.push({ index: i, visibility: prepared.visibility, id: outcome.pipeline.id, ...pluginWarningsField(check.pluginWarnings) });
-      }, (err) => {
-        results.failed++;
-        results.errors.push({ index: i, error: errorMessage(err) });
-      });
+      }, (err) => fail(i, errorMessage(err)));
       if (reserved.status === 'denied') {
         const { reservation } = reserved;
-        results.failed++;
         // Distinguish "couldn't confirm" (quota service down — retryable) from a real limit.
-        results.errors.push({
-          index: i,
-          error: reservation.unavailable
-            ? 'Quota service unavailable — could not confirm the pipelines quota; retry shortly'
-            : `Quota exceeded: ${reservation.quota.used}/${reservation.quota.limit}`,
-        });
+        fail(i, reservation.unavailable
+          ? 'Quota service unavailable — could not confirm the pipelines quota; retry shortly'
+          : `Quota exceeded: ${reservation.quota.used}/${reservation.quota.limit}`);
       }
     }
 

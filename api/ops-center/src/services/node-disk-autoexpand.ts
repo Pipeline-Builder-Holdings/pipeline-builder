@@ -42,6 +42,7 @@
  */
 
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
+import { nextStepGi } from './stepped-growth.js';
 import { incCounter, setGauge } from '../observability/metrics.js';
 import { claimCooldown, COOLDOWN_UNAVAILABLE } from '../utils/cooldown.js';
 
@@ -117,22 +118,6 @@ export interface NodeDiskResult {
   fromGi?: number;
   toGi?: number;
   detail?: string;
-}
-
-/**
- * Next size in whole GiB, or null when the volume must not grow. Shares the
- * shape of the PVC path's decision deliberately — one rule, two actuators.
- */
-export function nextVolumeGi(
-  currentGi: number,
-  originalGi: number,
-  cfg: Pick<NodeDiskAutoExpandConfig, 'stepFactor' | 'ceilingFactor' | 'maxGi'>,
-): { toGi: number } | { atCeiling: true; ceilingGi: number } {
-  const ceilingGi = Math.min(originalGi * cfg.ceilingFactor, cfg.maxGi);
-  if (currentGi >= ceilingGi) return { atCeiling: true, ceilingGi };
-  const toGi = Math.min(Math.ceil(currentGi * cfg.stepFactor), Math.floor(ceilingGi));
-  if (toGi <= currentGi) return { atCeiling: true, ceilingGi };
-  return { toGi };
 }
 
 /**
@@ -234,7 +219,7 @@ export async function expandNodeDisk(cfg: NodeDiskAutoExpandConfig): Promise<Nod
     const originalTagged = Number.isFinite(taggedGi) && taggedGi > 0;
     const originalGi = originalTagged ? taggedGi : currentGi;
 
-    const decision = nextVolumeGi(currentGi, originalGi, cfg);
+    const decision = nextStepGi(currentGi, originalGi, cfg);
     if ('atCeiling' in decision) {
       incCounter('node_disk_autoexpand_total', { result: 'at-ceiling' });
       setGauge('node_disk_autoexpand_at_ceiling', { volume_id: volumeId }, 1);

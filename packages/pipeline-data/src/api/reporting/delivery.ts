@@ -53,9 +53,9 @@ import { RUNNER_ERRORS, isRunnerErrorCode, type RunnerErrorCategory, type Runner
 import { sql } from 'drizzle-orm';
 import { HEADLINE_ENV } from './dora-scoring.js';
 import { orgScope } from './query-scope.js';
-import { bucketSeries, num, safeTz, securityRead, type SecurityBucket, type SecurityScope } from './security.js';
+import { bucketSeries, safeTz, securityRead, type SecurityBucket, type SecurityScope } from './security.js';
 import { periodBucket, assertReportInterval } from './sql-helpers.js';
-import { anyText, resultRows } from '../../database/pg-result.js';
+import { anyText, isoOrNull, num, resultRows } from '../../database/pg-result.js';
 import { runAsSysadminRead, withTenantTxRead } from '../../database/tenancy.js';
 
 /** The org + window every Delivery read takes. */
@@ -197,12 +197,6 @@ function failureRate(c: RunOutcomeCounts): number | null {
   if (finished <= 0) return null;
   return Math.round(((c.failed + c.expired + c.refused) / finished) * 1000) / 10;
 }
-
-const isoOrNull = (v: unknown): string | null => {
-  if (!v) return null;
-  const d = v instanceof Date ? v : new Date(String(v));
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-};
 
 const roundOrNull = (v: unknown, digits = 0): number | null => {
   if (v === null || v === undefined) return null;

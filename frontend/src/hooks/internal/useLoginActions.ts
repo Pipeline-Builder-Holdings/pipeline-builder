@@ -40,6 +40,19 @@ interface UseLoginActionsDeps {
   router: NextRouter;
 }
 
+/** The step a sign-in stops at when its password is below the org's policy, or null when nothing is owed. */
+function passwordChangeOwed(
+  data: { passwordChangeRequired?: boolean; challengeId?: string; expiresAt?: number; minLength?: number } | undefined,
+): Extract<LoginResult, { status: 'password_change_required' }> | null {
+  if (!data?.passwordChangeRequired || !data.challengeId) return null;
+  return {
+    status: 'password_change_required',
+    challengeId: data.challengeId,
+    expiresAt: data.expiresAt ?? 0,
+    minLength: data.minLength ?? 0,
+  };
+}
+
 /**
  * The five ways a session gets opened: password, MFA completion, a forced
  * password change, a passkey, and registration (which finishes by signing in).
@@ -87,14 +100,8 @@ export function useLoginActions({ refreshUser, setIsSubmitting, router }: UseLog
 
       // The password is right but below the org's password policy: nothing was
       // opened, and a new password is owed first.
-      if (response.data?.passwordChangeRequired && response.data.challengeId) {
-        return {
-          status: 'password_change_required',
-          challengeId: response.data.challengeId,
-          expiresAt: response.data.expiresAt ?? 0,
-          minLength: response.data.minLength ?? 0,
-        };
-      }
+      const owed = passwordChangeOwed(response.data);
+      if (owed) return owed;
 
       await refreshUser();
 
@@ -129,14 +136,8 @@ export function useLoginActions({ refreshUser, setIsSubmitting, router }: UseLog
       const response = await api.verifyMfaLogin({ challengeId, code });
       if (!response.success) throw new Error(response.message || 'Verification failed');
       // Both factors verified, but the password owes a change before any session.
-      if (response.data?.passwordChangeRequired && response.data.challengeId) {
-        return {
-          status: 'password_change_required',
-          challengeId: response.data.challengeId,
-          expiresAt: response.data.expiresAt ?? 0,
-          minLength: response.data.minLength ?? 0,
-        };
-      }
+      const owed = passwordChangeOwed(response.data);
+      if (owed) return owed;
       await refreshUser();
       await go(takeReturnPath(), opts?.redirect);
       return { status: 'complete' };

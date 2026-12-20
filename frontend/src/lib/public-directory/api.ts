@@ -13,7 +13,7 @@
  * Called from `getServerSideProps` (the pages are SSR so they work without JS
  * and are indexable), where the base is the internal platform URL.
  */
-import { API_URL } from '@/lib/api/util';
+import { API_URL, buildQuery } from '@/lib/api/util';
 import { serverConfig } from '@/lib/config';
 import { toSearchString, type DirectoryQuery } from './query';
 import type { ReviewSort } from '@pipeline-builder/api-core/wire-vocabulary';
@@ -83,14 +83,9 @@ export function getListingReviews(
   name: string,
   params: { sort?: ReviewSort; rating?: number; cursor?: string; limit?: number; fresh?: boolean } = {},
 ): Promise<PublicResult<ReviewPage>> {
-  const qs = new URLSearchParams();
-  if (params.sort) qs.set('sort', params.sort);
-  if (params.rating) qs.set('rating', String(params.rating));
-  if (params.cursor) qs.set('cursor', params.cursor);
-  if (params.limit) qs.set('limit', String(params.limit));
-  const tail = qs.toString();
+  const { sort, rating, cursor, limit } = params;
   return publicGet<ReviewPage>(
-    `/plugins/${encodeURIComponent(publisher)}/${encodeURIComponent(name)}/reviews${tail ? `?${tail}` : ''}`,
+    `/plugins/${encodeURIComponent(publisher)}/${encodeURIComponent(name)}/reviews${buildQuery({ sort, rating: rating || undefined, cursor, limit: limit || undefined })}`,
     { fresh: params.fresh },
   );
 }

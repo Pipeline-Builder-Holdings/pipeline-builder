@@ -69,6 +69,21 @@ export interface Violation {
   suppressNotification: boolean;
 }
 
+/** A violation of `rule`: what failed, stamped with the rule's own identity, severity and notification setting. */
+function violationOf(
+  rule: EvaluableRule,
+  failed: Pick<Violation, 'field' | 'operator' | 'expectedValue' | 'actualValue' | 'message'>,
+): Violation {
+  return {
+    ruleId: rule.id,
+    ruleName: rule.name,
+    policyId: rule.policyId,
+    severity: rule.severity,
+    suppressNotification: rule.suppressNotification,
+    ...failed,
+  };
+}
+
 /**
  * Result of evaluating all rules against an entity.
  */
@@ -112,18 +127,13 @@ function evaluateSingleRule(
   // cross-field rule does instead of passing as a silently inert rule.
   if (!rule.field && !rule.operator) return null;
   if (!rule.field || !rule.operator) {
-    return {
-      ruleId: rule.id,
-      ruleName: rule.name,
-      policyId: rule.policyId,
+    return violationOf(rule, {
       field: rule.field || 'unknown',
       operator: rule.operator || 'unknown',
       expectedValue: rule.value,
       actualValue: undefined,
-      severity: rule.severity,
       message: `Rule "${rule.name}" has ${rule.field ? 'a field but no operator' : 'an operator but no field'} (misconfigured) — failing closed`,
-      suppressNotification: rule.suppressNotification,
-    };
+    });
   }
 
   const fieldValue = getFieldValue(entity, rule.field);
@@ -131,20 +141,15 @@ function evaluateSingleRule(
 
   if (passed) return null;
 
-  return {
-    ruleId: rule.id,
-    ruleName: rule.name,
-    policyId: rule.policyId,
+  return violationOf(rule, {
     field: rule.field,
     operator: rule.operator,
     expectedValue: rule.value,
     actualValue: fieldValue,
-    severity: rule.severity,
     message: isFieldPresent(entity, rule.field)
       ? `Field "${rule.field}" failed ${rule.operator} check: expected ${JSON.stringify(rule.value)}, got ${JSON.stringify(fieldValue)}`
       : `Field "${rule.field}" is not present, so the ${rule.operator} check cannot pass`,
-    suppressNotification: rule.suppressNotification,
-  };
+  });
 }
 
 /**
@@ -178,18 +183,13 @@ function evaluateCrossFieldRule(
     // No evaluatable conditions (every one is missing its field or operator).
     // Fail closed: a misconfigured cross-field rule must NOT silently pass
     // (`every` over an empty set is vacuously true → would return null below).
-    return {
-      ruleId: rule.id,
-      ruleName: rule.name,
-      policyId: rule.policyId,
+    return violationOf(rule, {
       field: 'unknown',
       operator: 'unknown',
       expectedValue: undefined,
       actualValue: undefined,
-      severity: rule.severity,
       message: `Cross-field rule "${rule.name}" has no evaluatable conditions (misconfigured) — failing closed`,
-      suppressNotification: rule.suppressNotification,
-    };
+    });
   }
 
   const allPassed = mode === 'all'
@@ -213,18 +213,13 @@ function evaluateCrossFieldRule(
       : `Cross-field rule "${rule.name}" failed: field "${failField}" is not present, so its ${failOp} check cannot pass`)
     : `Cross-field rule "${rule.name}" failed (${mode} mode): ${failedCount} of ${results.length} conditions violated`;
 
-  return {
-    ruleId: rule.id,
-    ruleName: rule.name,
-    policyId: rule.policyId,
+  return violationOf(rule, {
     field: failField,
     operator: failOp,
     expectedValue: firstFailure?.condition.value,
     actualValue: firstFailure?.fieldValue,
-    severity: rule.severity,
     message,
-    suppressNotification: rule.suppressNotification,
-  };
+  });
 }
 
 /**

@@ -121,7 +121,8 @@ async function rebuildBase(base: PluginBaseImage, findings: readonly PluginScanF
     .filter((c) => isUpgradeFix(c) && (c.packageType === 'deb' || c.packageType === 'apk' || c.packageType === 'rpm'))
     .map((c) => overlayCommand({ ...c, fixVersion: c.fixVersion! }, c.locations))
     .filter((x): x is string => x !== null);
-  const df = overlayDockerfile({ baseRef: fromRef, user: '', commands });
+  // The base's own user is restored after the upgrade: dependants build on it (and may end as it).
+  const df = overlayDockerfile({ baseRef: fromRef, user: await ports.imageUser(base.image), commands });
   if (!df) return null;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-rem-base-'));
   try {

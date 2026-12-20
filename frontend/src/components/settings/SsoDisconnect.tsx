@@ -3,13 +3,13 @@
 
 import { useState } from 'react';
 import { Unplug } from 'lucide-react';
+import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { useToast } from '@/components/ui/Toast';
 import { StepUpModal } from '@/components/admin/StepUpModal';
-import { formatError } from '@/lib/constants';
 import type { OrgIdpConfigDto } from '@/types';
 
 /**
@@ -37,18 +37,25 @@ export function SsoDisconnect({
 }) {
   const toast = useToast();
   const [confirming, setConfirming] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
+  const finished = () => {
+    toast.success('SSO disconnected');
+    onDisconnected();
+  };
+  const remove = useMutation({
+    fn: (stepUpToken: string) => api.deleteOwnOrgIdpConfig(orgId, stepUpToken),
+    scopeKey: orgId,
+    errorFallback: 'Failed to disconnect SSO',
+    onSuccess: finished,
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the delete: the connection is gone all the same.
+    onStepUpResumed: finished,
+  });
+  const { error } = remove;
 
   const disconnect = async (stepUpToken: string) => {
     setConfirming(false);
-    setError(null);
-    try {
-      await api.deleteOwnOrgIdpConfig(orgId, stepUpToken);
-      toast.success('SSO disconnected');
-      onDisconnected();
-    } catch (err) {
-      setError(formatError(err, 'Failed to disconnect SSO'));
-    }
+    await remove.run(stepUpToken);
   };
 
   const protocol = config.protocol === 'saml' ? 'SAML' : 'OIDC';
@@ -59,10 +66,11 @@ export function SsoDisconnect({
       title="Disconnect SSO"
       description="Remove this organization's identity-provider connection entirely. It also removes the test result and the SSO-required policy. To pause SSO without losing the settings, switch it off instead."
     >
-      <ErrorAlert message={error} onDismiss={() => setError(null)} />
+      <ErrorAlert message={error} onDismiss={remove.reset} />
       <Button
         variant="danger"
         readOnly={readOnly}
+        loading={remove.pending}
         onClick={() => setConfirming(true)}
         className={error ? 'mt-3' : ''}
       >

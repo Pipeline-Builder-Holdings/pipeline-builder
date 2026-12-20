@@ -32,7 +32,7 @@ import { createLogger, errorMessage, type PublisherTier } from '@pipeline-builde
 import { incCounter } from '@pipeline-builder/api-server';
 import type { Publisher } from '@pipeline-builder/pipeline-data';
 
-import { invalidateVerifyCache, resignImage } from './registry.js';
+import { dropTrustCache, resignImage } from './registry.js';
 import { atomically, inTransaction, listings, publishers, settings, versions } from './store.js';
 
 const logger = createLogger('ecosystem-resign');
@@ -117,21 +117,30 @@ export function kickResignJobs(): void {
 // Enqueue / list / grace
 // -----------------------------------------------------------------------------
 
+/** `previous` of a change that must end every grace at once (a suspension). */
+export const REVOKE_GRACE = 'revoke_grace';
+
 /**
  * Queue (or restart) a re-sign of everything a publisher or a listing has
- * published. `previous` is what its images are signed as BEFORE this change
- * (null when lookup must stop trusting the old signature at once, e.g. a
- * suspension); it is appended to the job's grace list. Joins the caller's
- * transaction when there is one; kicks a run immediately when there isn't.
+ * published. `previous` is what its images are signed as BEFORE this change:
+ *  - a pair is appended to the job's grace list;
+ *  - omitted, the annotations do not change (a key rotation) and any open
+ *    grace stays: images an unfinished job has not reached still carry it;
+ *  - {@link REVOKE_GRACE} (a suspended publisher) drops the job's grace and
+ *    that of every open job of the publisher's listings: lookup stops trusting
+ *    a superseded signature at once, and a lifted suspension does not revive it.
+ * Joins the caller's transaction when there is one; kicks a run immediately
+ * when there isn't.
  */
 export async function enqueueResign(
-  scope: ResignJob['scope'], id: string, reason: string, requestedBy: string, previous: SignedAs | null = null,
+  scope: ResignJob['scope'], id: string, reason: string, requestedBy: string, previous?: SignedAs | typeof REVOKE_GRACE,
 ): Promise<void> {
   await atomically(async () => {
     const existing = await settings.getForUpdate<ResignJob>(jobKey(scope, id));
-    const grace = [...(existing?.previous ?? []), ...(previous ? [previous] : [])]
+    const grace = previous === REVOKE_GRACE ? [] : [...(existing?.previous ?? []), ...(previous ? [previous] : [])]
       .filter((g, i, all) => all.findIndex((x) => x.tier === g.tier && x.handle === g.handle) === i)
       .slice(-MAX_GRACE);
+    if (previous === REVOKE_GRACE && scope === 'publisher') await revokeListingGrace(id, requestedBy);
     const job: ResignJob = {
       scope, id, reason, requestedBy, createdAt: new Date().toISOString(), generation: randomUUID(), done: [], previous: grace,
     };
@@ -139,6 +148,18 @@ export async function enqueueResign(
   });
   incCounter('ecosystem_resign_jobs_enqueued_total', { scope, reason });
   if (!inTransaction()) kickResignJobs();
+}
+
+/** Empty the grace of every open re-sign job of `publisherId`'s listings (the jobs themselves carry on). */
+async function revokeListingGrace(publisherId: string, by: string): Promise<void> {
+  const open = await settings.withPrefix(`${RESIGN_JOB_PREFIX}listing:`);
+  if (open.length === 0) return;
+  const owned = new Set((await listings.list({ publisherId })).map((l) => jobKey('listing', l.id)));
+  for (const { key } of open) {
+    if (!owned.has(key)) continue;
+    const job = await settings.getForUpdate<ResignJob>(key);
+    if (job && job.previous.length > 0) await settings.put(key, { ...job, previous: [] }, by);
+  }
 }
 
 /** Queued jobs (the console shows them; the scheduler runs them). */
@@ -243,10 +264,7 @@ export async function runResignJobs(budget = 200, signal?: AbortSignal): Promise
     for (const l of listingRows) {
       const repos = new Set(targets.filter((v) => v.listingId === l.id).map((v) => v.imageRepository!));
       for (const imageRepository of repos) {
-        await invalidateVerifyCache({ imageRepository }).catch((err) => {
-          incCounter('ecosystem_trust_cache_invalidate_failed_total', {});
-          logger.warn('Trust-cache invalidation failed (positive-only cache, 60s TTL — it expires on its own)', { error: errorMessage(err) });
-        });
+        await dropTrustCache({ imageRepository });
       }
     }
     if (!await settleJob(job, true)) {

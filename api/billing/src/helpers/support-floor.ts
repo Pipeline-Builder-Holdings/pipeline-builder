@@ -44,8 +44,8 @@
  */
 
 import type { PlanTier, BillingInterval } from '@pipeline-builder/api-core';
-import { getComboDiscounts, priceForInterval, volumeCredits, volumeDiscountPct } from './combo-pricing.js';
-import { snapUpPrice } from './price-rounding.js';
+import { getComboDiscounts, priceForInterval, volumeCredits } from './combo-pricing.js';
+import { snapUpPrice, volumeDiscountPct } from './price-rounding.js';
 import type { BundleConfig, ComboDiscountConfig } from '../config/billing-types.js';
 import { effectiveEntitlements } from '../config/entitlements.js';
 import { BASELINE_SUPPORT_LEVELS, PREMIUM_SUPPORT_LEVEL, type SupportLevelId } from '../config/support-levels.js';

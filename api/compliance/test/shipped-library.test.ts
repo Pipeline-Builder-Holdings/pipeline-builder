@@ -18,7 +18,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { describe, it, expect } from '@jest/globals';
 import { RULE_FIELDS, RULE_OPERATORS, RULE_TARGETS, ruleFieldError } from '@pipeline-builder/api-core';
 import { evaluateOperator } from '../src/engine/rule-operators.js';
-import { STEP_FACTS_KEY, STEP_FACT_FIELDS } from '../src/helpers/pipeline-step-facts.js';
+import { derivePipelineStepFacts, STEP_FACTS_KEY } from '../src/helpers/pipeline-step-facts.js';
 
 const LIBRARY = new URL('../../../deploy/compliance/', import.meta.url);
 
@@ -120,6 +120,6 @@ describe('deploy/compliance rule library', () => {
 describe('the rule field catalog', () => {
   it('lists exactly the step facts the compliance service derives', () => {
     const listed = RULE_FIELDS.pipeline.filter((f) => f.path.startsWith(`${STEP_FACTS_KEY}.`)).map((f) => f.path.slice(STEP_FACTS_KEY.length + 1));
-    expect([...listed].sort()).toEqual([...STEP_FACT_FIELDS].sort());
+    expect([...listed].sort()).toEqual(Object.keys(derivePipelineStepFacts({}, new Map())).sort());
   });
 });

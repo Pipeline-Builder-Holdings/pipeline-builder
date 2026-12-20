@@ -10,8 +10,10 @@
  *
  *  1. STATIC — `spec` (parse, contract, templates, build args), `license`
  *     (an allowed SPDX id), `lint` (catalog Dockerfile + spec rules),
- *     `heuristics` (no `high` finding), `env_secrets` (no secret-looking
- *     `env` defaults), `smoke_test_declared`, `name` (re-judged now);
+ *     `heuristics` (no `high` finding; a script or Dockerfile too large to
+ *     scan is one, other unscanned text is named for the moderators),
+ *     `env_secrets` (no secret-looking `env` defaults), `smoke_test_declared`,
+ *     `name` (re-judged now);
  *  2. BUILD on the ISOLATED quarantine buildkitd (`PLUGIN_QUARANTINE_BUILDKIT_ADDR`,
  *     never the tenant one) into `quarantine/<id>`, pushed with a registry-only
  *     credential scoped to that one repository, SBOM'd and signed under the system org;
@@ -67,7 +69,7 @@ import { submissions } from './submissions-store.js';
 import { communityPublisher, dropQuarantineArtifacts, lintPackage, submissionNameGate } from './submissions.js';
 import { emailPurgeAt } from './util.js';
 import { buildAndPushQuarantine, runQuarantineSmokeTest, type QuarantineBuildOptions } from '../../helpers/docker-build.js';
-import { readPackageFiles } from '../../helpers/package-files.js';
+import { scanPackageSource } from '../../helpers/package-files.js';
 import { parsePluginZip, validateBuildArgs, type ParsedPlugin } from '../../helpers/plugin-spec.js';
 import { writeDockerConfig, type RegistryInfo } from '../../helpers/registry-auth.js';
 import { vulnGateError } from '../../helpers/scan-gates.js';
@@ -191,6 +193,7 @@ async function staticGates(s: PluginSubmission, plugin: ParsedPlugin, heuristics
   const license = typeof s.catalog?.values?.license === 'string' ? s.catalog.values.license : null;
   const lintErrors = (await lintPackage(plugin)).filter((f) => f.level === 'error');
   const blocking = blockingHeuristics(heuristics);
+  const unscanned = heuristics.findings.filter((f) => f.id === 'file-not-scanned').map((f) => f.path);
   const envSecrets = secretEnvDefaults(spec.env);
   const smoke = typeof spec.smokeTest === 'string' ? spec.smokeTest.trim() : '';
   const name = await submissionNameGate(s.name, s.emailHash);
@@ -200,7 +203,8 @@ async function staticGates(s: PluginSubmission, plugin: ParsedPlugin, heuristics
       'Spec, contract and templates are valid', 'The package no longer matches what was submitted'),
     gate('license', !!license && isAllowedSpdxId(license), `License: ${license}`, license ? `"${license}" is not an allowed SPDX license id` : 'Declare an SPDX license'),
     gate('lint', lintErrors.length === 0, 'Dockerfile and spec follow the catalog rules', lintErrors.slice(0, 5).map((f) => f.message).join('; ')),
-    gate('heuristics', blocking.length === 0, 'No malware heuristics matched',
+    gate('heuristics', blocking.length === 0,
+      `No malware heuristics matched${unscanned.length > 0 ? `; not scanned (too large): ${unscanned.slice(0, 5).join(', ')}${unscanned.length > 5 ? ` and ${unscanned.length - 5} more` : ''}` : ''}`,
       `Heuristics matched: ${[...new Set(blocking.map((f) => `${f.message} (${f.path}:${f.line})`))].slice(0, 5).join('; ')}`),
     gate('env_secrets', envSecrets.length === 0, 'No secret-looking env defaults', `Secret-looking env defaults: ${envSecrets.join(', ')} (declare them under \`secrets\` instead)`),
     gate('smoke_test_declared', smoke !== '', 'smokeTest declared', 'Declare a smokeTest in plugin-spec.yaml'),
@@ -274,7 +278,7 @@ export async function runSubmissionGates(submissionId: string): Promise<GateRunO
   }
 
   try {
-    const heuristics = scanPluginSourceHeuristics(await readPackageFiles(plugin.extractDir));
+    const heuristics = await scanPackageSource(plugin.extractDir, plugin.dockerfile);
     const gates = await staticGates(s, plugin, heuristics);
     if (gates.some((g) => !g.ok)) {
       await failSubmission(s, gates, heuristics);

@@ -30,9 +30,13 @@ jest.mock('@/lib/api', () => ({
     deleteMessage: (...a: unknown[]) => deleteMessage(...a),
   },
 }));
+/** Deliver a live-notification frame to the mounted hook. */
+let pushFrame: (n: unknown) => void = () => {};
+let live = false;
+const onNotification = (fn: (n: unknown) => void) => { pushFrame = fn; return () => {}; };
 jest.mock('@/hooks/useMessageNotifications', () => ({
   __esModule: true,
-  useMessageNotifications: () => ({ unreadCount: 0, connected: false, everConnected: false, onNotification: () => () => {} }),
+  useMessageNotifications: () => ({ unreadCount: 0, connected: live, everConnected: live, onNotification }),
 }));
 jest.mock('@/hooks/usePolling', () => ({ __esModule: true, usePolling: () => {} }));
 
@@ -40,6 +44,7 @@ const row = (id: string, readBy: Record<string, string> = {}) => ({ id, subject:
 const SEND = { recipientOrgId: 'org-2', messageType: 'conversation' as const, subject: 's', content: 'c' };
 
 beforeEach(() => {
+  live = false;
   jest.clearAllMocks();
   __resetUnreadCountStoreForTests();
   getMessages.mockResolvedValue({
@@ -114,6 +119,18 @@ describe('useMessages().deleteMessage', () => {
     await act(async () => { ok = await result.current.deleteMessage('m-read'); });
     expect(ok).toBe(true);
     expect(result.current.messages.map((m) => m.id)).toEqual(['m-unread']);
+  });
+
+  it('counts a deletion once when the live frame lands before the response', async () => {
+    live = true;
+    const { result } = await mounted();
+    deleteMessage.mockImplementation(async () => {
+      pushFrame({ data: { action: 'MESSAGE_DELETED', messageId: 'm-read' } });
+      return { success: true };
+    });
+    await act(async () => { await result.current.deleteMessage('m-read'); });
+    expect(result.current.messages.map((m) => m.id)).toEqual(['m-unread']);
+    expect(result.current.total).toBe(1);
   });
 
   it('resolves false, keeps the row and reports the error on failure', async () => {

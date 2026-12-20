@@ -29,9 +29,9 @@ export interface PluginLintFinding {
 }
 
 /** Spec fields test-plugins.sh requires on every plugin. */
-export const PLUGIN_LINT_REQUIRED_FIELDS: readonly string[] = ['name', 'description', 'keywords', 'category', 'version', 'pluginType', 'computeType', 'timeout', 'failureBehavior', 'secrets'];
+const PLUGIN_LINT_REQUIRED_FIELDS: readonly string[] = ['name', 'description', 'keywords', 'category', 'version', 'pluginType', 'computeType', 'timeout', 'failureBehavior', 'secrets'];
 /** …and on every CodeBuildStep. */
-export const PLUGIN_LINT_CODEBUILD_FIELDS: readonly string[] = ['primaryOutputDirectory', 'dockerfile', 'installCommands', 'commands'];
+const PLUGIN_LINT_CODEBUILD_FIELDS: readonly string[] = ['primaryOutputDirectory', 'dockerfile', 'installCommands', 'commands'];
 
 /** Logical Dockerfile instructions: comment lines dropped, `\` continuations joined. */
 export function dockerfileInstructions(content: string): string[] {
@@ -65,7 +65,7 @@ export function rawDownloads(content: string): string[] {
   for (const line of dockerfileInstructions(content)) {
     const instr = instructionOf(line);
     if (instr === 'ADD' && /https?:\/\//.test(line) && !/--checksum=/.test(line)) {
-      found.push(`ADD ${line}`);
+      found.push(line);
       continue;
     }
     if (instr !== 'RUN') continue;

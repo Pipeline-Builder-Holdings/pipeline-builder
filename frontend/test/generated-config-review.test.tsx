@@ -55,6 +55,20 @@ describe('useGeneratedProps', () => {
     expect(setGeneratedProps).toHaveBeenCalledTimes(2);
   });
 
+  it("typing another plugin name drops the picked plugin's row pin, and keeps any other filter", () => {
+    const typed = (filter: Record<string, unknown>) => {
+      const setGeneratedProps = jest.fn<AnyFn>();
+      const draft = { ...generated, stages: [{ stageName: 'Test', steps: [{ plugin: { name: 'jest', filter } }] }] } as unknown as BuilderProps;
+      const { result } = renderHook(() => useGeneratedProps({
+        generatedProps: draft, setGeneratedProps, setPreviewJson: jest.fn<AnyFn>(), projectOverride: '', organization: 'acme',
+      }));
+      act(() => result.current.onPluginChange('stages.0.steps.0', 'vitest', null));
+      return (setGeneratedProps.mock.calls[0]![0] as { stages: Array<{ steps: Array<{ plugin: unknown }> }> }).stages[0]!.steps[0]!.plugin;
+    };
+    expect(typed({ id: 'p1', orgId: 'o1', version: '1.0.0' })).toEqual({ name: 'vitest' });
+    expect(typed({ isDefault: true })).toEqual({ name: 'vitest', filter: { isDefault: true } });
+  });
+
   it('applies the project override and the org identity (never the generated organization), and is null before a generation', () => {
     const base = { setGeneratedProps: jest.fn<AnyFn>(), setPreviewJson: jest.fn<AnyFn>() };
     const { result } = renderHook(() => useGeneratedProps({ ...base, generatedProps: generated, projectOverride: ' mine ', organization: 'acme-frontend' }));

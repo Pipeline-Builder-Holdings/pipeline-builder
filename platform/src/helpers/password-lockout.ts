@@ -39,12 +39,12 @@
  * stops counting after {@link PASSWORD_ATTEMPT_RESERVATION_MS} on its own.
  */
 
+import { isDuplicateKeyError } from '@pipeline-builder/api-core';
 import { randomUUID } from 'node:crypto';
 import { assertNotLocked, recordFailure, type LockoutModel } from './attempt-lockout.js';
 import { config } from '../config/index.js';
 import { PasswordLoginLockout } from '../models/index.js';
 import { TOTP_LOCKED_OUT } from '../services/totp-errors.js';
-import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 
 /** Password sign-in refused: the account's lockout is live. */
 export const PASSWORD_LOCKED_OUT = 'PASSWORD_LOCKED_OUT';

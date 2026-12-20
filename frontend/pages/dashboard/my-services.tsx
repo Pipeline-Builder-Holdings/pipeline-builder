@@ -67,6 +67,9 @@ function ownedListQuery(ownerId: string, params: Record<string, string> & { limi
 const TABS = ['pipelines', 'plugins'] as const;
 type Tab = typeof TABS[number];
 
+/** An empty list under a lifecycle filter: the caller may own plenty, just none in that stage. */
+const noMatch = (what: Tab) => ({ icon: Layers, title: `No matching ${what}`, description: 'Try a different lifecycle filter.' });
+
 /**
  * "My services" — the developer-portal personal catalog view. Lists the
  * pipelines and plugins the current user OWNS (ownerId = their user id), across
@@ -232,7 +235,7 @@ export default function MyServicesPage() {
             onPageChange={pipelinesList.handlePageChange}
             onPageSizeChange={pipelinesList.handlePageSizeChange}
             errorTitle="Failed to load your pipelines"
-            emptyState={{
+            emptyState={pipelinesList.hasActiveFilters ? noMatch('pipelines') : {
               icon: Layers,
               title: 'No pipelines owned by you',
               description: 'Pipelines you create are assigned to you and appear here.',
@@ -265,7 +268,7 @@ export default function MyServicesPage() {
             onPageChange={pluginsList.handlePageChange}
             onPageSizeChange={pluginsList.handlePageSizeChange}
             errorTitle="Failed to load your plugins"
-            emptyState={{
+            emptyState={pluginsList.hasActiveFilters ? noMatch('plugins') : {
               icon: Layers,
               title: 'No plugins owned by you',
               description: 'Plugins you upload or generate are assigned to you and appear here.',

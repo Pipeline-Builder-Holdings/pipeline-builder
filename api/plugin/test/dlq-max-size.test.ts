@@ -42,7 +42,7 @@ jest.unstable_mockModule('../src/queue/connections.js', () => ({
 }));
 jest.unstable_mockModule('../src/queue/build-quota.js', () => ({ releasePluginQuota }));
 jest.unstable_mockModule('../src/queue/build-workspace.js', () => ({ cleanupBuildArtifacts, markBuildContextCleaned: jest.fn(), BuildContextMissingError: class extends Error {} }));
-jest.unstable_mockModule('../src/queue/build-failures.js', () => ({ recordTerminalFailedBuildEvent: jest.fn(), isFinalAttempt: jest.fn() }));
+jest.unstable_mockModule('../src/queue/build-failures.js', () => ({ recordTerminalFailedBuildEvent: jest.fn(), isFinalAttempt: jest.fn(), isTimeoutMessage: () => false }));
 
 const getJobs = dlqQueue.getJobs;
 const getJobCounts = dlqQueue.getJobCounts;

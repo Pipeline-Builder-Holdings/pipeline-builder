@@ -205,3 +205,18 @@ describe('support contact caps count only OTHER contacts', () => {
     ]);
   });
 });
+
+describe('setCaseStatus', () => {
+  it('closing a resolved case keeps when and by whom it was resolved; reopening clears both', async () => {
+    await insertCase(50, ORG_A, { created: "now() - interval '3 days'" });
+    const resolved = (await svc.setCaseStatus(uuid(50), 'resolved', 'agent-1'))!;
+    expect(resolved).toMatchObject({ status: 'resolved', closedBy: 'agent-1', closedAt: expect.any(Date) });
+    await db.query("UPDATE support_cases SET closed_at = closed_at - interval '2 days' WHERE id = $1", [uuid(50)]);
+
+    const closed = (await svc.setCaseStatus(uuid(50), 'closed', 'sweeper'))!;
+    expect(closed).toMatchObject({ status: 'closed', closedBy: 'agent-1' });
+    expect(closed.closedAt!.getTime()).toBe(resolved.closedAt!.getTime() - 2 * 86_400_000);
+
+    expect(await svc.setCaseStatus(uuid(50), 'open', 'u')).toMatchObject({ closedAt: null, closedBy: null });
+  });
+});

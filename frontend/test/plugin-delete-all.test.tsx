@@ -10,7 +10,7 @@
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
-import { act, render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { useState } from 'react';
 import { DELETE_JOB_POLL_MS, DeletePluginDialog, pluginByNameError, usePluginDeleteJobWatcher } from '../src/components/plugin/DeletePluginDialog';
 import { DeletedPluginBatches, groupDeletedBatches } from '../src/components/plugin/DeletedPluginBatches';
@@ -323,6 +323,20 @@ describe('deleted view batches', () => {
     });
     render(<DeletedPluginBatches />);
     expect(await screen.findByText(/12 versions/)).toBeTruthy();
+  });
+
+  it('offers Restore / Purge only for a batch with a version the viewer may write (the server skips the rest)', async () => {
+    listDeletedPlugins.mockResolvedValue({ success: true, data: { plugins: [
+      { ...ROWS[0], visibility: 'public', createdBy: 'u2' },
+      { ...ROWS[1], visibility: 'org', createdBy: 'u2' },
+      { id: 'x1', name: 'shared-lint', version: '1.0.0', deleteBatchId: 'b2', deletedAt: '2026-11-18T10:00:00Z', visibility: 'public', createdBy: 'u2' },
+    ] } });
+    render(<DeletedPluginBatches canWriteRow={(r) => r.visibility !== 'public'} />);
+    const locked = (await screen.findByText('shared-lint')).closest('li')!;
+    expect(within(locked).queryByRole('button')).toBeNull();
+    const partly = screen.getByText('tf-plan').closest('li')!;
+    expect(within(partly).getByRole('button', { name: /Restore plugin/ })).toBeInTheDocument();
+    expect(within(partly).getByRole('button', { name: /Purge plugin/ })).toBeInTheDocument();
   });
 
   it('renders nothing when no batch exists', async () => {

@@ -6,6 +6,7 @@ import { setGauge } from '@pipeline-builder/api-server';
 import { getBillingConfig } from '../config/billing-config.js';
 import { config } from '../config.js';
 import { isUsablePrice } from './marketplace-credit.js';
+import { stripePriceKey } from './stripe-price-map.js';
 
 const logger = createLogger('billing-config-validate');
 
@@ -68,7 +69,7 @@ function validateStripe(): void {
   for (const plan of billing.plans) {
     if (plan.tier === 'unlimited') continue; // billing-disabled default, never sold
     for (const iv of BILLING_INTERVALS) {
-      if ((plan.prices?.[iv] ?? 0) > 0 && !priceMap[`${plan.id}_${iv}`]) missing.push(`${plan.id}_${iv}`);
+      if ((plan.prices?.[iv] ?? 0) > 0 && !priceMap[stripePriceKey(plan.id, iv)]) missing.push(stripePriceKey(plan.id, iv));
     }
   }
   // Every priced bundle × interval too, or its line item is silently skipped
@@ -79,7 +80,7 @@ function validateStripe(): void {
   for (const bundle of billing.bundles ?? []) {
     if (!bundle.isActive) continue;
     for (const iv of BILLING_INTERVALS) {
-      if ((bundle.prices?.[iv] ?? 0) > 0 && !priceMap[`${bundle.id}_${iv}`]) missing.push(`${bundle.id}_${iv}`);
+      if ((bundle.prices?.[iv] ?? 0) > 0 && !priceMap[stripePriceKey(bundle.id, iv)]) missing.push(stripePriceKey(bundle.id, iv));
     }
   }
 

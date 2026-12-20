@@ -69,6 +69,7 @@ import { openOfficialListingFix } from '../services/ecosystem/remediation-fixes.
 import { putRemediationArtifact } from '../services/plugin-sources.js';
 import { recordCanaryOutcome, isCanaryPlugin } from '../services/remediation/canary.js';
 import { keepLease, release, tryAcquire, type SemaphoreRedis } from '../services/remediation/concurrency.js';
+import { remediationJobData } from '../services/remediation/dto.js';
 import { runRemediationEngine, type EngineOutcome } from '../services/remediation/engine.js';
 import { advisoryIds, auditRemediation, countCleared, countStage, sendOwnerRequest } from '../services/remediation/lifecycle.js';
 import type { RemediationPorts } from '../services/remediation/ports.js';
@@ -192,7 +193,7 @@ export async function runRemediation(row: PluginRemediation, deps: RemediationJo
   // A previous attempt already STORED this remediation's fix version and died
   // before the row said so: finish that publish rather than build another.
   const stored = await storedFixVersion(row);
-  if (stored) return resumeStoredFix(row, stored);
+  if (stored) return resumeStoredFix(row, stored, from.createdBy ?? null);
   const settings = await readSettings(row.orgId);
   if (settings.mode === 'off' && !approved) return fail(row, 'MODE_OFF', 'cancelled');
 
@@ -326,6 +327,17 @@ export async function runRemediation(row: PluginRemediation, deps: RemediationJo
     if (outcome.remaining.length > 0) await sendOwnerRequest(published, outcome.remaining, from.createdBy ?? null);
     return published.stage;
   } catch (err) {
+    if (!(err instanceof RemediationPublishAbort)) {
+      // The publish may have failed AFTER the fix version was stored: its image
+      // is then a live version's, never a candidate to discard. Finish that
+      // publish; when it can't be told, leave everything for the retry to resume.
+      let fix: StoredFix | null;
+      try { fix = await storedFixVersion(row); } catch { throw err; }
+      if (fix) {
+        logger.warn('Remediation publish failed after its fix version was stored; finishing it', { remediationId: row.id, toPluginId: fix.id, error: errorMessage(err) });
+        return resumeStoredFix({ ...current, ...base }, fix, from.createdBy ?? null);
+      }
+    }
     await discardCandidate(ports, c.ref, row.id);
     if (err instanceof RemediationPublishAbort) return 'skipped';
     logger.warn('Remediation publish failed', { remediationId: row.id, error: errorMessage(err) });
@@ -333,15 +345,17 @@ export async function runRemediation(row: PluginRemediation, deps: RemediationJo
   }
 }
 
+interface StoredFix { id: string; version: string; imageDigest: string | null }
+
 /**
- * The fix version a previous attempt of `row` already stored, if any: the live
+ * The fix version an attempt of `row` already stored, if any: the live
  * version whose `remediation_id` is this remediation (publish.ts sets it on the
  * INSERT; a unique index keeps it to one).
  */
-async function storedFixVersion(row: PluginRemediation): Promise<{ id: string; version: string; imageDigest: string | null } | null> {
+async function storedFixVersion(row: PluginRemediation): Promise<StoredFix | null> {
   const p = schema.plugin;
   const [hit] = await elevatedTx((tx) => tx.select({ id: p.id, version: p.version, imageDigest: p.imageDigest }).from(p)
-    .where(and(eq(p.remediationId, row.id), eq(p.orgId, row.orgId), isNull(p.deletedAt))).limit(1)) as Array<{ id: string; version: string; imageDigest: string | null }>;
+    .where(and(eq(p.remediationId, row.id), eq(p.orgId, row.orgId), isNull(p.deletedAt))).limit(1)) as Array<StoredFix>;
   return hit ?? null;
 }
 
@@ -351,7 +365,7 @@ async function storedFixVersion(row: PluginRemediation): Promise<{ id: string; v
  * the rollout starts (a tenant fix) or the listing request opens (an official
  * one). Without this BullMQ's retry rebuilt and published a SECOND fix version.
  */
-async function resumeStoredFix(row: PluginRemediation, fix: { id: string; version: string; imageDigest: string | null }): Promise<JobResult> {
+async function resumeStoredFix(row: PluginRemediation, fix: StoredFix, uploaderId: string | null): Promise<JobResult> {
   const outcome = (row.remaining ?? []).length > 0 ? 'partial' : 'cleared';
   const published = await updateRemediation(row.id, {
     stage: 'published', toVersion: fix.version, toPluginId: fix.id, publishedAt: new Date(), outcome,
@@ -369,6 +383,8 @@ async function resumeStoredFix(row: PluginRemediation, fix: { id: string; versio
     fixMethods: published.fixMethods,
     resumed: true,
   });
+  // Deduplicated per findings set, so an attempt that had already asked asks nobody twice.
+  if ((published.remaining ?? []).length > 0) await sendOwnerRequest(published, published.remaining!, uploaderId);
   if (isSystemOrgId(published.orgId)) {
     if (fix.imageDigest) {
       await openOfficialListingFix({ remediationId: published.id, toPluginId: fix.id, toVersion: fix.version, digest: fix.imageDigest })
@@ -418,7 +434,5 @@ export async function enqueueRemediationJob(
 
 /** Queue the approved-publish run of a remediation. */
 export async function enqueueApprovedRun(row: PluginRemediation): Promise<void> {
-  await enqueueRemediationJob(row.orgId, {
-    kind: 'plugin-remediation', remediationId: row.id, orgId: row.orgId, pluginId: row.pluginId, pluginName: row.pluginName, fromVersion: row.fromVersion,
-  }, { jobId: pluginRemediationApprovedJobId(row.id), priority: 1 });
+  await enqueueRemediationJob(row.orgId, remediationJobData(row), { jobId: pluginRemediationApprovedJobId(row.id), priority: 1 });
 }

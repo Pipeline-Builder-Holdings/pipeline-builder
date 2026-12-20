@@ -20,15 +20,15 @@ import { z } from 'zod';
 import { CASCADE_LEG_AUTH, CascadeOrgParams, CascadeUserParams, OrgPurgeResponse } from './cascade.js';
 import { defineInternalEndpoint } from './define.js';
 import { REGISTRY_ORG_ID_RE } from './image-registry.js';
+import { SHA256_DIGEST_PATTERN } from '../types/image-digest.js';
 import {
-  REMEDIATION_ROLLOUT_PAUSE_REASONS, REMEDIATION_ROLLOUT_STATUSES, REMEDIATION_WAVE_KINDS, REMEDIATION_WAVE_OUTCOMES,
+  REMEDIATION_BATCH_SIZE, REMEDIATION_ROLLOUT_PAUSE_REASONS, REMEDIATION_ROLLOUT_STATUSES, REMEDIATION_WAVE_KINDS, REMEDIATION_WAVE_OUTCOMES,
 } from '../types/plugin-remediation.js';
 
 /** Digests one image-pipeline-references read may ask about (the caller chunks). */
 export const MAX_REFERENCE_DIGESTS = 50;
 
 const ORG_ID_MESSAGE = 'orgId is required';
-const DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/;
 
 /** `?orgId=`, lowercased; one message for absent and malformed alike. */
 const OrgIdQuery = z.object({
@@ -52,7 +52,7 @@ const DigestsQuery = z.object({
   digests: z.string({ error: DIGESTS_MESSAGE }).refine((s) => {
     if (s === '') return false;
     const d = splitReferenceDigests(s);
-    return d.length <= MAX_REFERENCE_DIGESTS && d.every((x) => DIGEST_PATTERN.test(x));
+    return d.length <= MAX_REFERENCE_DIGESTS && d.every((x) => SHA256_DIGEST_PATTERN.test(x));
   }, DIGESTS_MESSAGE),
 });
 
@@ -214,7 +214,7 @@ export const PLUGIN_INTERNAL = {
         waves: z.array(z.object({
           index: z.number().int().nonnegative(),
           kind: z.enum(REMEDIATION_WAVE_KINDS),
-          pipelineIds: z.array(z.string().uuid()).max(50),
+          pipelineIds: z.array(z.string().uuid()).max(REMEDIATION_BATCH_SIZE),
           startedAt: z.string(),
           finishedAt: z.string().nullable(),
           outcome: z.enum(REMEDIATION_WAVE_OUTCOMES),

@@ -225,7 +225,7 @@ const signed = (n: number): string => `${n > 0 ? '+' : ''}${n}`;
  * The facts as the prompt carries them: one labelled number per line, the label
  * JSON-quoted so it reads as one delimited string whatever it contains.
  */
-export function renderFacts(facts: readonly Fact[]): string {
+function renderFacts(facts: readonly Fact[]): string {
   return facts.map((f) => {
     const parts = [`${JSON.stringify(f.label)} = ${f.value}${f.unit ?? ''}`];
     if (typeof f.changeAbsolute === 'number') {

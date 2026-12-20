@@ -6,6 +6,7 @@
  * so each rule is testable on its own. The server decides everything; these
  * only put its report into words.
  */
+import type { BadgeColor } from '@/components/ui/Badge';
 import { formatBytes } from '@/lib/format';
 import type {
   RetentionAction, RetentionCollection, RetentionCollectionOutcome, RetentionReport, RetentionState,
@@ -47,7 +48,6 @@ export function retentionRuleLabel(rule: string): string {
   return RULE_LABEL[rule] ?? rule.replace(/_/g, ' ');
 }
 
-type BadgeColor = 'green' | 'yellow' | 'red' | 'blue' | 'gray';
 
 /** Every retention state: its words and its badge colour, in one place. */
 const RETENTION_STATE = {

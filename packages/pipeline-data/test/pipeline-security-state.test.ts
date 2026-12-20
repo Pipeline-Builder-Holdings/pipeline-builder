@@ -234,7 +234,7 @@ describe('exposure reads and acceptances', () => {
 
   it('closes a removed pipeline\'s exposures as removed (one source when asked), keeping the triage', async () => {
     tx.queue([{ id: 'e1' }, { id: 'e2' }]);
-    expect(await closePipelineExposures(PIPE, 'removed', { source: 'deployed' }, NOW)).toBe(2);
+    expect(await closePipelineExposures(PIPE, { source: 'deployed' }, NOW)).toBe(2);
     const set = tx.of('update')[0].arg('set') as Record<string, unknown>;
     expect(set).toMatchObject({ triageState: 'removed', fixedAt: NOW });
     expect(set).not.toHaveProperty('acceptedUntil');

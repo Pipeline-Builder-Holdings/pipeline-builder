@@ -29,6 +29,7 @@
 
 import { z } from 'zod';
 import { defineInternalEndpoint } from './define.js';
+import { ORG_ID, orgIdField, postureCount, stringList } from './fields.js';
 import { isAIKeyProviderId } from '../types/ai-catalog.js';
 import { parseEcosystemNotifyRequest, type EcosystemNotifyRequest } from '../types/ecosystem-notifications.js';
 import { parseQueryString } from '../utils/params.js';
@@ -37,19 +38,11 @@ import { parseQueryString } from '../utils/params.js';
 // Shared pieces
 // ---------------------------------------------------------------------------
 
-/** Organization ids are 24-hex ObjectIds. */
-const ORG_ID = /^[a-f0-9]{24}$/i;
 /** Platform user ids. */
 const USER_ID = /^[A-Za-z0-9_-]{1,64}$/;
-const ORG_ID_MESSAGE = 'orgId must be an organization id';
 
 /** `:orgId`, a 24-hex ObjectId, lowercased. */
-const orgIdParam = z.string({ error: ORG_ID_MESSAGE }).regex(ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase());
-
-/** A list of strings, non-strings dropped; anything but an array reads as `[]`. */
-const stringList = z.unknown().optional().transform((v): string[] => (
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
-));
+const orgIdParam = orgIdField();
 
 /** A non-negative finite count, or a parse failure. */
 const count = z.number().finite().nonnegative();
@@ -256,7 +249,7 @@ const NotifyEmailResponse = z.object({
 // ---------------------------------------------------------------------------
 
 /** The only permissions an ecosystem decision can require. */
-export const ECOSYSTEM_DECISION_PERMISSIONS = ['plugins:moderate', 'publishers:verify'] as const;
+const ECOSYSTEM_DECISION_PERMISSIONS = ['plugins:moderate', 'publishers:verify'] as const;
 const LIST_MESSAGE = 'excludeOrgIds / excludeUserIds must be comma-separated ids (at most 20)';
 
 /**
@@ -320,12 +313,6 @@ const PostureWindow = z.object({
   return { from, to };
 });
 
-/** reporting's posture reader: a count, coerced and floored at 0. */
-const postureCount = z.unknown().optional().transform((v): number => {
-  const n = typeof v === 'number' ? v : Number(v ?? 0);
-  return Number.isFinite(n) && n >= 0 ? n : 0;
-});
-
 // ---------------------------------------------------------------------------
 // /internal/support/entitlement
 // ---------------------------------------------------------------------------
@@ -334,7 +321,8 @@ const postureCount = z.unknown().optional().transform((v): number => {
 // /internal/ai
 // ---------------------------------------------------------------------------
 
-const AI_ORG_ID = /^(?:[a-f0-9]{24}|system)$/i;
+/** `:orgId` of the AI reads: an organization id, or the `system` org. */
+const aiOrgIdParam = orgIdField(/^(?:[a-f0-9]{24}|system)$/i);
 const AI_AUTH = ORG_SCOPED_TOKEN;
 
 // ---------------------------------------------------------------------------
@@ -348,9 +336,9 @@ export type AuditActivityQuery = typeof AUDIT_ACTIVITY_QUERIES[number];
 export const AUDIT_ACTIVITY_RANGES = ['1h', '6h', '24h'] as const;
 export type AuditActivityRange = typeof AUDIT_ACTIVITY_RANGES[number];
 /** Ceiling on `liveOrgIds` per call (the log view's tenant cap is far below it). */
-export const LIVE_ORG_IDS_MAX = 1000;
+const LIVE_ORG_IDS_MAX = 1000;
 /** Ceiling on `recent_events` rows per call. */
-export const AUDIT_ACTIVITY_MAX_LIMIT = 500;
+const AUDIT_ACTIVITY_MAX_LIMIT = 500;
 
 const auditSeries = z.object({
   labels: z.record(z.string(), z.string()),
@@ -358,7 +346,7 @@ const auditSeries = z.object({
 });
 
 /** What an audit-activity query returns: a Prometheus-shaped matrix, or a stream of rows. */
-export const AuditActivityResult = z.discriminatedUnion('kind', [
+const AuditActivityResult = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('matrix'), series: z.array(auditSeries), step: z.string() }),
   z.object({
     kind: z.literal('stream'),
@@ -593,7 +581,7 @@ export const PLATFORM_INTERNAL = {
     callers: ['ask-agent', 'message', 'pipeline', 'plugin', 'reporting'],
     auth: AI_AUTH,
     params: z.object({
-      orgId: z.string({ error: ORG_ID_MESSAGE }).regex(AI_ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase()),
+      orgId: aiOrgIdParam,
     }),
     response: z.object({ aiEnabled: z.boolean() }),
   }),
@@ -610,7 +598,7 @@ export const PLATFORM_INTERNAL = {
     callers: ['pipeline', 'plugin', 'reporting'],
     auth: AI_AUTH,
     params: z.object({
-      orgId: z.string({ error: ORG_ID_MESSAGE }).regex(AI_ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase()),
+      orgId: aiOrgIdParam,
     }),
     response: z.object({ aiEnabled: z.boolean(), providers: stringList }),
   }),
@@ -628,7 +616,7 @@ export const PLATFORM_INTERNAL = {
     callers: ['pipeline', 'plugin', 'reporting'],
     auth: AI_AUTH,
     params: z.object({
-      orgId: z.string({ error: ORG_ID_MESSAGE }).regex(AI_ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase()),
+      orgId: aiOrgIdParam,
       provider: z.string().refine(isAIKeyProviderId, 'provider must be a key-based AI provider'),
     }),
     response: z.object({

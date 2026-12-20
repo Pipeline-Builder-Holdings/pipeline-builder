@@ -62,11 +62,6 @@ const logger = createLogger('pipeline-step-facts');
 /** The attribute key the facts are stored under. */
 export const STEP_FACTS_KEY = 'stepFacts';
 
-/** The derived fields, as rule paths (`stepFacts.<field>`). */
-export const STEP_FACT_FIELDS = [
-  'securityScanSteps', 'testSteps', 'productionStages', 'approvalBeforeProduction', 'kevSteps', 'kevStepNames',
-] as const;
-
 /** What a step's reference resolves to, as far as the step facts care. */
 interface StepPluginFacts {
   category: string | null;

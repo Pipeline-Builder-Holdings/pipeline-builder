@@ -302,3 +302,27 @@ describe('AuditPage — date range', () => {
     expect(f.to).toBe(new Date(2026, 8, 21, 23, 59, 59, 999).toISOString());
   });
 });
+
+describe('AuditPage — keyboard on a row', () => {
+  const event = { _id: 'e1', action: 'pipeline.delete', actorId: 'user-aaaaaaaa', createdAt: '2026-09-01T00:00:00.000Z' };
+  beforeEach(() => {
+    listAuditEvents.mockResolvedValue({
+      success: true,
+      data: { events: [event], pagination: { total: 1, offset: 0, limit: 50, hasMore: false } },
+    });
+  });
+
+  it('leaves Enter on a filter button inside the row to that button', async () => {
+    render(<AuditPage />);
+    const chip = await screen.findByTitle("Show only this actor's events");
+    // `false` would mean the row cancelled the key, and with it the button's click.
+    expect(fireEvent.keyDown(chip, { key: 'Enter' })).toBe(true);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('still opens the event from the row itself', async () => {
+    render(<AuditPage />);
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'View audit event: pipeline.delete' }), { key: 'Enter' });
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+});

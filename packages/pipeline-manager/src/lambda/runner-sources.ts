@@ -37,6 +37,7 @@ import {
   type GitHubTokenSecretDto, type SecretLookup, type SourceConnectionDto, type SourceConnectionProviderType, type SourceConnectionStatus,
 } from '@pipeline-builder/api-core/pipeline-source';
 import type { Sender } from './pipeline-tag.js';
+import { errName } from '../utils/aws-error.js';
 
 /** The AWS clients the source actions use, per region. */
 export interface SourcesDeps {
@@ -65,7 +66,6 @@ interface AwsConnection {
 }
 interface AwsHost { HostArn?: string; ProviderEndpoint?: string }
 
-const errName = (err: unknown): string => String((err as { name?: string })?.name ?? '');
 const isNotFound = (err: unknown): boolean => errName(err) === 'ResourceNotFoundException';
 
 const isProviderType = (v: unknown): v is SourceConnectionProviderType => (SOURCE_CONNECTION_PROVIDER_TYPES as readonly unknown[]).includes(v);

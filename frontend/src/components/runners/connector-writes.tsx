@@ -190,7 +190,7 @@ const PENDING_WRITES: { [K in WriteKind]: WriteSpec<K> } = {
 /** What the page's one step-up dialog shows and sends for `p`. (The casts are
  *  TypeScript's correlated-union limit: indexing by `p.kind` loses the link
  *  between the key and `p`.) */
-export interface DialogSpec {
+interface DialogSpec {
   send: (stepUpToken: string) => Promise<Sent>;
   title: string;
   action: string;

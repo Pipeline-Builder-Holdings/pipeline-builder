@@ -26,11 +26,6 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   sendSuccess: mockSendSuccess,
   sendError: mockSendError,
   getParam: jest.fn((params: Record<string, string>, key: string) => params[key]),
-  parsePositiveInt: (value: string | undefined, fallback: number) => {
-    if (!value) return fallback;
-    const parsed = parseInt(value, 10);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-  },
   CACHE_TTL_BILLING_PLANS_SECS: 14400,
   createCacheService: () => ({
     getOrSet: (_key: string, factory: () => Promise<unknown>) => factory(),

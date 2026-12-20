@@ -10,7 +10,7 @@ import { ModalFooter } from '@/components/ui/ModalFooter';
 import { Textarea } from '@/components/ui/Textarea';
 import { useMutation } from '@/hooks/useMutation';
 
-interface EcosystemActionDialogProps {
+export interface EcosystemActionDialogProps {
   title: string;
   /** Short statement of the action ("Suspend publisher acme"). */
   action: string;
@@ -25,6 +25,8 @@ interface EcosystemActionDialogProps {
   stepUp: boolean;
   confirmLabel?: string;
   tone?: 'primary' | 'danger';
+  /** Fields the caller renders in `details` hold typed input: closing asks first. */
+  detailsDirty?: boolean;
   /** Throws to keep the dialog open with the error shown. */
   onSubmit: (reason: string, stepUpToken?: string) => Promise<void>;
   onClose: () => void;
@@ -40,7 +42,7 @@ interface EcosystemActionDialogProps {
  */
 export function EcosystemActionDialog({
   title, action, details, reasonLabel, reasonRequired = false, reasonHint, initialReason = '',
-  stepUp, confirmLabel = 'Confirm', tone = 'primary', onSubmit, onClose,
+  stepUp, confirmLabel = 'Confirm', tone = 'primary', detailsDirty = false, onSubmit, onClose,
 }: EcosystemActionDialogProps) {
   const [reason, setReason] = useState(initialReason);
   const act = useMutation({
@@ -79,11 +81,13 @@ export function EcosystemActionDialog({
   return (
     <Modal
       title={title}
-      onClose={() => { if (!busy) onClose(); }}
+      onClose={onClose}
+      dirty={detailsDirty || reason !== initialReason}
+      busy={busy}
       maxWidth="max-w-lg"
-      footer={(
+      footer={(requestClose) => (
         <ModalFooter
-          onCancel={onClose}
+          onCancel={requestClose}
           onConfirm={() => void submit()}
           confirmLabel={confirmLabel}
           confirmVariant={tone === 'danger' ? 'danger' : 'primary'}

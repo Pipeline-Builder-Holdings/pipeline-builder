@@ -215,8 +215,8 @@ export interface OrgQuotaResponse {
 /** What a quota usage breakdown groups by. `feature` / `model` attribute AI calls. */
 export type QuotaUsageGroupBy = 'principal' | 'route' | 'pipeline' | 'day' | 'feature' | 'model';
 
-/** Whose key served an AI call. Only `platform` is charged against `aiCalls`. */
-type QuotaUsageKeySource = 'platform' | 'org' | 'request';
+/** Whose key served an AI call (ai-core's `ModelSelection.keySource`). Only `platform` is charged against `aiCalls`. */
+export type AIKeySource = 'platform' | 'org' | 'request';
 
 /** Query for `GET /quotas/:orgId/usage`. `from`/`to` are ISO timestamps. */
 export interface QuotaUsageParams {
@@ -247,7 +247,7 @@ export interface QuotaUsageGroup {
   model?: string;
   /** AI calls: whose key served it. A call on an own key (`org` / `request`) is
    *  recorded with amount 0 — tokens are kept, nothing is charged. */
-  keySource?: QuotaUsageKeySource;
+  keySource?: AIKeySource;
   /** AI calls: tokens sent / received (0 for every other quota). */
   tokensIn?: number;
   tokensOut?: number;

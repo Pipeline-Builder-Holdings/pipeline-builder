@@ -99,7 +99,7 @@ export function reportError(
         const url = err.config?.url;
         if (status) {
           console.error(red('Status:'), status);
-          console.error(red('Status Text:'), getHttpStatusText(status));
+          console.error(red('Status Text:'), httpStatus(status)?.text ?? 'Unknown');
         }
         if (url) console.error(red('URL:'), sanitizeUrl(url));
         if (err.response?.data) {
@@ -238,14 +238,8 @@ export function resolveExitCode(err: unknown, fallback: ErrorCode): ErrorCode {
 
   if (isAxiosError(err)) {
     const status = err.response?.status;
-    if (status === 400 || status === 422) return ERROR_CODES.VALIDATION;
-    if (status === 401) return ERROR_CODES.AUTHENTICATION;
-    if (status === 403) return ERROR_CODES.AUTHORIZATION;
-    if (status === 404) return ERROR_CODES.NOT_FOUND;
-    if (status === 408 || status === 504) return ERROR_CODES.TIMEOUT;
-    // CLIENT_UPGRADE_REQUIRED: this CLI is below the platform's minimum — a
-    // local-install problem (fix: --upgrade), so scripts can tell it apart.
-    if (status === 426) return ERROR_CODES.CONFIGURATION;
+    const known = httpStatus(status)?.exitCode;
+    if (known !== undefined) return known;
     if (status && status >= 500) return ERROR_CODES.API_REQUEST;
     // A request that got no HTTP response never reached the server (DNS / refused
     // / reset) — that's a network failure, not an API-response error.
@@ -273,23 +267,26 @@ function getErrorCodeName(code: ErrorCode): string {
   return entry ? `${entry[0]} (${code})` : String(code);
 }
 
-function getHttpStatusText(status: number): string {
-  const statusTexts: Record<number, string> = {
-    400: 'Bad Request',
-    401: 'Unauthorized',
-    403: 'Forbidden',
-    404: 'Not Found',
-    408: 'Request Timeout',
-    409: 'Conflict',
-    422: 'Unprocessable Entity',
-    429: 'Too Many Requests',
-    500: 'Internal Server Error',
-    502: 'Bad Gateway',
-    503: 'Service Unavailable',
-    504: 'Gateway Timeout',
-  };
-  return statusTexts[status] || 'Unknown';
-}
+/** The statuses the CLI names: the reported text and, where the class of failure has its own, the exit code. */
+const HTTP_STATUSES: Readonly<Record<number, { text: string; exitCode?: ErrorCode }>> = {
+  400: { text: 'Bad Request', exitCode: ERROR_CODES.VALIDATION },
+  401: { text: 'Unauthorized', exitCode: ERROR_CODES.AUTHENTICATION },
+  403: { text: 'Forbidden', exitCode: ERROR_CODES.AUTHORIZATION },
+  404: { text: 'Not Found', exitCode: ERROR_CODES.NOT_FOUND },
+  408: { text: 'Request Timeout', exitCode: ERROR_CODES.TIMEOUT },
+  409: { text: 'Conflict' },
+  422: { text: 'Unprocessable Entity', exitCode: ERROR_CODES.VALIDATION },
+  // CLIENT_UPGRADE_REQUIRED: this CLI is below the platform's minimum — a
+  // local-install problem (fix: --upgrade), so scripts can tell it apart.
+  426: { text: 'Upgrade Required', exitCode: ERROR_CODES.CONFIGURATION },
+  429: { text: 'Too Many Requests' },
+  500: { text: 'Internal Server Error' },
+  502: { text: 'Bad Gateway' },
+  503: { text: 'Service Unavailable' },
+  504: { text: 'Gateway Timeout', exitCode: ERROR_CODES.TIMEOUT },
+};
+
+const httpStatus = (status: number | undefined) => (status === undefined ? undefined : HTTP_STATUSES[status]);
 
 function getErrorSuggestion(err: unknown, code: ErrorCode): string | null {
   if (code === ERROR_CODES.AUTHENTICATION) {

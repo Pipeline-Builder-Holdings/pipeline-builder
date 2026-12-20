@@ -165,7 +165,6 @@ jest.unstable_mockModule('../src/helpers/combo-pricing.js', () => ({
       const b = bundles.find((x) => x.id === id);
       return s + (b ? b.prices[interval] : 0) * (combo.minQuantities?.[id] ?? 1);
     }, 0),
-  volumeDiscountPct: () => 0,
   // `support-floor.ts` reads this through `combo-pricing`, and a whole-namespace
   // mock that omits it is a TypeError waiting for the first test whose account
   // actually holds support. Faithful rather than stubbed, so the floor's

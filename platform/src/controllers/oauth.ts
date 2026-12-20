@@ -40,17 +40,16 @@ export const handleCallback = withController('OAuth callback', async (req, res) 
 
   // Mirror the password-login audit surface (controllers/auth.ts login): a
   // failed OAuth grant (bad/expired state, failed code exchange, no verified
-  // email) is a security-relevant auth failure — record it + bump the failed
+  // email, or an identity that may not be linked to the account at its address)
+  // is a security-relevant auth failure — record it + bump the failed
   // counter, then rethrow so withController maps the typed error to its HTTP
   // status. Fire-and-forget audit: it never changes the request outcome.
-  let userInfo;
-  try {
-    userInfo = await verifyOAuthCode(providerName, body.code, body.state, req);
-  } catch (err) {
+  const recordRefusal = (err: unknown): never => {
     audit(req, 'user.login.failed', { targetType: 'user', outcome: 'failure', details: { provider: providerName, method: 'oauth' } });
     incCounter('platform_logins_failed_total');
     throw err;
-  }
+  };
+  const userInfo = await verifyOAuthCode(providerName, body.code, body.state, req).catch(recordRefusal);
 
   // Close the social-login SSO bypass: a user whose email domain is covered by
   // an ENABLED + `sso`-entitled org IdP MUST authenticate through that IdP, so a
@@ -59,7 +58,7 @@ export const handleCallback = withController('OAuth callback', async (req, res) 
   // typed SSO_REQUIRED + {orgId, provider} so the UI can route into SSO.
   if (await rejectIfSsoEnforced(req, res, userInfo.email, { method: 'oauth', provider: providerName })) return;
 
-  const user = await authService.findOrCreateOAuthUser(providerName, userInfo);
+  const user = await authService.findOrCreateOAuthUser(providerName, userInfo).catch(recordRefusal);
 
   // SECOND FACTOR: a social sign-in is a FIRST factor exactly like a password,
   // so an account with a factor enrolled owes it here too — otherwise the

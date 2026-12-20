@@ -17,6 +17,7 @@ import { releasePluginQuota, reserveReplaySlot } from './build-quota.js';
 import { cleanupBuildArtifacts } from './build-workspace.js';
 import { DLQ_NAME, dlqJobId, getDeadLetterQueue, getOrgTier, getTierQueue } from './connections.js';
 import { withJobLock } from './job-lock.js';
+import { isRemediationJob } from './job-states.js';
 import type { PluginBuildJobData, PublishCaller } from '../helpers/plugin-helpers.js';
 
 const logger = createLogger('plugin-build-queue');
@@ -186,6 +187,11 @@ export async function retryFailedJob(failedJob: Job<PluginBuildJobData>, quotaSe
 async function retryLockedFailedJob(failedJob: Job<PluginBuildJobData>, jobId: string, quotaService: QuotaService, retrier: Retrier): Promise<string | null> {
   if (!(await failedJob.isFailed())) return null;
 
+  // A remediation is not a build: it has no plugin record or slot to re-run one
+  // with. Its own retry (POST /plugins/remediations/:id/retry) starts it again.
+  if (isRemediationJob(failedJob)) {
+    throw new AppError(409, ErrorCode.CONFLICT, 'This job is an automatic CVE fix, not a build; retry it from the plugin\'s remediations.');
+  }
   refuseCleanedContext(failedJob);
 
   // Refuse a manual retry when this job has already been handed to the DLQ (a

@@ -96,7 +96,7 @@ export function fmtWindow(window?: { from: string; to: string }, tz?: string): s
 type RatedDoraLevel = Exclude<DoraLevel, null | 'insufficient'>;
 
 /** Display label + Tailwind pill classes (dark-mode aware) per DORA performance band. */
-export const DORA_LEVEL_BADGES = {
+const DORA_LEVEL_BADGES = {
   elite: { label: 'Elite', className: 'bg-success-bg text-success' },
   high: { label: 'High', className: 'bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300' },
   medium: { label: 'Medium', className: 'bg-warning-bg text-warning' },
@@ -104,7 +104,7 @@ export const DORA_LEVEL_BADGES = {
 } as const satisfies Record<RatedDoraLevel, { label: string; className: string }>;
 
 /** The label for a sample too small to band (below api-core's `MIN_DORA_SAMPLE`). */
-export function notEnoughDataLabel(n?: number | null): string {
+function notEnoughDataLabel(n?: number | null): string {
   return n != null ? `Not enough data (n = ${n})` : 'Not enough data';
 }
 
@@ -391,10 +391,10 @@ export function DoraScopeControls({
 // ─── Period-over-period comparison (advanced_reporting) ─────────────────────
 
 /** Which way is better for a metric: more deploys / a higher success rate, or a lower failure rate / lead time / time to restore. */
-export type MetricDirection = 'higher' | 'lower';
+type MetricDirection = 'higher' | 'lower';
 
 /** A computed change between two windows. */
-export interface MetricDelta {
+interface MetricDelta {
   /** current − previous, rounded to the display precision. */
   delta: number;
   direction: 'up' | 'down' | 'flat';

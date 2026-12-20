@@ -4,7 +4,9 @@
 import { useState, useEffect, useRef } from 'react';
 import { Send, Paperclip } from 'lucide-react';
 import type { MessageType, MessagePriority, MessageAttachment } from '@/types';
+import { useLatest } from '@/hooks/useLatest';
 import { useMutation } from '@/hooks/useMutation';
+import { isSendKey } from '@/components/message/send-key';
 import { useFeatureGate } from '@/hooks/useFeatureGate';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
@@ -163,6 +165,7 @@ export function ComposeModal({ isOpen, onClose, onSend, canWrite, isSuperAdmin, 
     setRecipientOrgId((cur) => (cur === DEFAULT_SUPPORT_ALIAS || cur === '' ? supportAlias : cur));
   }, [isOpen, supportAlias]);
 
+  const latestAlias = useLatest(supportAlias);
   // Fresh draft each time the modal OPENS — don't carry a cancelled draft or its
   // already-uploaded (orphaned) attachments across opens. Keyed on `isOpen` only
   // so a late-arriving `supportAlias` can't wipe an in-progress compose.
@@ -171,11 +174,14 @@ export function ComposeModal({ isOpen, onClose, onSend, canWrite, isSuperAdmin, 
     setContent('');
     setAttachments([]);
     setValidationError('');
+    // The cancelled draft's recipient goes too: "New Message" always starts
+    // addressed to support, never silently to whoever was picked last time.
+    setRecipientOrgId(latestAlias.current);
     setRecipientUserId('');
     setChannel('');
     setSeverity('normal');
     setIsAnnouncement(false);
-  }, [isOpen]);
+  }, [isOpen, latestAlias]);
 
   const send = useMutation({ fn: (data: Parameters<typeof onSend>[0]) => onSend(data) });
   const sending = send.pending;
@@ -319,7 +325,7 @@ export function ComposeModal({ isOpen, onClose, onSend, canWrite, isSuperAdmin, 
   const removeAttachment = (id: string) => setAttachments((cur) => cur.filter((a) => a.id !== id));
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (isSendKey(e)) {
       e.preventDefault();
       void handleSend();
     }

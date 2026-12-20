@@ -5,7 +5,7 @@ import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-sec
 import { githubOwnerProblem, githubTokenSecretName } from '@pipeline-builder/api-core/pipeline-source';
 import { getAuthToken } from './auth.js';
 import { loadEventsConfig } from './config.js';
-import { BoundedMap, CACHE_MAX_ENTRIES, fetchWithTimeout, loadSdk, log } from './util.js';
+import { BoundedMap, CACHE_MAX_ENTRIES, fetchWithTimeout, log, regionalSdk, type SdkClient } from './util.js';
 
 // In-account commit-range resolution.
 // For a source/deploy event carrying a commitSha we resolve the commit timestamp
@@ -61,8 +61,10 @@ export const NO_RECORDED_DEPLOY_MAX = 1000;
 const noRecordedDeploy = new BoundedMap<string, true>(NO_RECORDED_DEPLOY_MAX);
 // Per-sha CodeCommit metadata cache (date + first-parent) for range walks.
 const commitMetaCache = new BoundedMap<string, { date?: string; parents?: string[] }>(CACHE_MAX_ENTRIES);
-// SCM rate-limit cooldown: after a 403/429 we stop calling the SCM for SCM_COOLDOWN_MS (config.ts).
-let scmCooldownUntil = 0;
+// Rate-limit cooldown, per forge: after one rate-limits us we stop calling IT for SCM_COOLDOWN_MS (config.ts).
+const scmCooldownUntil = new Map<SourceProvider, number>();
+const coolDown = (provider: SourceProvider): void => { scmCooldownUntil.set(provider, Date.now() + loadEventsConfig().scmCooldownMs); };
+const coolingDown = (provider: SourceProvider): boolean => Date.now() < (scmCooldownUntil.get(provider) ?? 0);
 // Cap the CodeCommit first-parent walk so a long range can't blow the Lambda timeout.
 const MAX_COMMIT_WALK = 50;
 
@@ -223,30 +225,18 @@ function connectionProviderOf(summary: string | undefined): SourceProvider {
   return 'unknown';
 }
 
-let codecommitClientsByRegion: Map<string, { send(command: unknown): Promise<unknown> }> | undefined;
 interface CodeCommitModule {
-  CodeCommitClient: new (config: { region: string }) => { send(command: unknown): Promise<unknown> };
+  CodeCommitClient: new (config: { region: string }) => SdkClient;
   GetCommitCommand: new (input: { repositoryName: string; commitId: string }) => unknown;
 }
-let codecommitMod: CodeCommitModule | undefined;
-async function codeCommitClient(region: string): Promise<{ send(command: unknown): Promise<unknown> }> {
-  if (!codecommitMod) codecommitMod = await loadSdk<CodeCommitModule>('@aws-sdk/client-codecommit');
-  if (!codecommitClientsByRegion) codecommitClientsByRegion = new Map();
-  let client = codecommitClientsByRegion.get(region);
-  if (!client) {
-    client = new codecommitMod.CodeCommitClient({ region });
-    codecommitClientsByRegion.set(region, client);
-  }
-  return client;
-}
+const codeCommit = regionalSdk<CodeCommitModule>('@aws-sdk/client-codecommit', (mod, region) => new mod.CodeCommitClient({ region }));
 
 /** Fetch (cached) a single CodeCommit commit's date + first parents via GetCommit. */
 async function codeCommitMeta(region: string, repositoryName: string, commitId: string): Promise<{ date?: string; parents?: string[] } | undefined> {
   const cached = commitMetaCache.get(commitId);
   if (cached) return cached;
-  if (!codecommitMod) codecommitMod = await loadSdk<CodeCommitModule>('@aws-sdk/client-codecommit');
-  const client = await codeCommitClient(region);
-  const out = await client.send(new codecommitMod.GetCommitCommand({ repositoryName, commitId })) as {
+  const { client, mod } = await codeCommit(region);
+  const out = await client.send(new mod.GetCommitCommand({ repositoryName, commitId })) as {
     commit?: { committer?: { date?: string }; author?: { date?: string }; parents?: string[] };
   };
   const commit = out.commit;
@@ -278,6 +268,20 @@ async function resolveCodeCommit(region: string, repositoryName: string, sha: st
   return oldest ? { commitTimestamp: oldest, commitCount: count } : {};
 }
 
+/**
+ * Whether GitHub refused for its rate limit: a 429, or a 403 that says so (no
+ * quota left, a Retry-After, or the secondary limit's message). Any other 403
+ * is about one repository (the token has no access to it), so it must not stop
+ * the rest from being resolved.
+ */
+async function githubRateLimited(r: Response): Promise<boolean> {
+  if (r.status === 429) return true;
+  if (r.status !== 403) return false;
+  if (r.headers.get('x-ratelimit-remaining') === '0' || r.headers.get('retry-after') !== null) return true;
+  const body = await r.json().catch(() => ({})) as { message?: unknown };
+  return typeof body?.message === 'string' && /rate limit/i.test(body.message);
+}
+
 async function resolveGitHub(owner: string, repo: string, sha: string, sinceSha: string | undefined, orgId: string | null): Promise<CommitInfo> {
   const token = await getGitHubToken(orgId, owner);
   const headers: Record<string, string> = {
@@ -286,14 +290,13 @@ async function resolveGitHub(owner: string, repo: string, sha: string, sinceSha:
     'X-GitHub-Api-Version': '2022-11-28',
   };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const rateLimited = (r: Response) => r.status === 403 || r.status === 429;
   // Every segment comes from the event or the reporting API: encode each so a
   // `?`, `#` or `/` in one cannot rewrite the request the token is sent with.
   const base = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
   if (sinceSha) {
     const r = await fetchWithTimeout(`${base}/compare/${encodeURIComponent(sinceSha)}...${encodeURIComponent(sha)}`, { headers }, loadEventsConfig().scmFetchTimeoutMs);
-    if (rateLimited(r)) { scmCooldownUntil = Date.now() + loadEventsConfig().scmCooldownMs; return {}; }
+    if (await githubRateLimited(r)) { coolDown('github'); return {}; }
     if (r.ok) {
       const j = await r.json() as {
         total_commits?: number;
@@ -314,7 +317,7 @@ async function resolveGitHub(owner: string, repo: string, sha: string, sinceSha:
     // fall through to single-commit resolution
   }
   const r2 = await fetchWithTimeout(`${base}/commits/${encodeURIComponent(sha)}`, { headers }, loadEventsConfig().scmFetchTimeoutMs);
-  if (rateLimited(r2)) { scmCooldownUntil = Date.now() + loadEventsConfig().scmCooldownMs; return {}; }
+  if (await githubRateLimited(r2)) { coolDown('github'); return {}; }
   if (r2.ok) {
     const j = await r2.json() as { commit?: { committer?: { date?: string }; author?: { date?: string } } };
     const d = toIso(j.commit?.committer?.date ?? j.commit?.author?.date);
@@ -327,7 +330,7 @@ async function resolveBitbucket(owner: string, repo: string, sha: string): Promi
   const r = await fetchWithTimeout(`https://api.bitbucket.org/2.0/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commit/${encodeURIComponent(sha)}`, {
     headers: { 'User-Agent': 'pipeline-builder-forwarder', 'Accept': 'application/json' },
   }, loadEventsConfig().scmFetchTimeoutMs);
-  if (r.status === 429) { scmCooldownUntil = Date.now() + loadEventsConfig().scmCooldownMs; return {}; }
+  if (r.status === 429) { coolDown('bitbucket'); return {}; }
   if (r.ok) {
     const j = await r.json() as { date?: string };
     const d = toIso(j.date);
@@ -372,7 +375,9 @@ export async function resolveCommitInfo(
   // Cold-start recovery: nothing in this container's memory, so ask the reporting
   // API what this pipeline last shipped. Without it the range below collapses to
   // the single newest commit.
-  const prev = lastShaByPipeline.get(pipelineId) ?? await fetchLastDeployedSha(pipelineId);
+  const remembered = lastShaByPipeline.get(pipelineId);
+  const lookup = remembered ? { sha: remembered, answered: true } : await fetchLastDeployedSha(pipelineId);
+  const prev = lookup.sha;
   const sinceSha = prev && prev !== src.sha ? prev : undefined;
 
   let info: CommitInfo = {};
@@ -380,16 +385,18 @@ export async function resolveCommitInfo(
     if (src.provider === 'codecommit' && src.repositoryName) {
       info = await resolveCodeCommit(region, src.repositoryName, src.sha, sinceSha);
     } else if (src.provider === 'github' && src.owner && src.repo) {
-      if (Date.now() >= scmCooldownUntil) info = await resolveGitHub(src.owner, src.repo, src.sha, sinceSha, orgId);
+      if (!coolingDown(src.provider)) info = await resolveGitHub(src.owner, src.repo, src.sha, sinceSha, orgId);
     } else if (src.provider === 'bitbucket' && src.owner && src.repo) {
-      if (Date.now() >= scmCooldownUntil) info = await resolveBitbucket(src.owner, src.repo, src.sha);
+      if (!coolingDown(src.provider)) info = await resolveBitbucket(src.owner, src.repo, src.sha);
     }
   } catch (err) {
     log.warn('Commit resolution failed (omitting commitTimestamp/commitCount)', { provider: src.provider, error: (err as { name?: string })?.name ?? String(err) });
     info = {};
   }
 
-  if (info.commitTimestamp) commitResultCache.set(rkey, info);
+  // Without the API's answer the range is a guess (one commit): report it for this
+  // event, but let the sha's next event, the deploy that counts, ask again.
+  if (info.commitTimestamp && lookup.answered) commitResultCache.set(rkey, info);
   if (opts.successfulDeploy) markDeployed(pipelineId, src.sha);
   return info;
 }
@@ -402,8 +409,9 @@ function markDeployed(pipelineId: string, sha: string): void {
 
 /**
  * The exclusive lower bound from durable storage, for a container whose memory is
- * empty. Best-effort: on ANY failure this returns undefined and the caller resolves
- * a single commit exactly as before, so a reporting-API blip degrades lead time
+ * empty: `sha` (absent when the pipeline never deployed), and whether the API
+ * `answered` at all. Best-effort: on ANY failure the caller resolves a single
+ * commit, so a reporting-API blip degrades lead time
  * rather than failing the batch (which would redeliver already-forwarded events).
  *
  * No `environment` is sent: this runs while handling the SOURCE event, and the
@@ -411,9 +419,10 @@ function markDeployed(pipelineId: string, sha: string): void {
  * known. The API then answers "last shipped anywhere", which is the correct bound
  * for an SCM range walk.
  */
-async function fetchLastDeployedSha(pipelineId: string): Promise<string | undefined> {
+async function fetchLastDeployedSha(pipelineId: string): Promise<{ sha?: string; answered: boolean }> {
   const baseUrl = loadEventsConfig().platformBaseUrl;
-  if (!baseUrl || noRecordedDeploy.has(pipelineId)) return undefined;
+  if (!baseUrl) return { answered: false };
+  if (noRecordedDeploy.has(pipelineId)) return { answered: true };
   try {
     // The package's REPORTING budget, deliberately, not SCM_FETCH_TIMEOUT_MS: this is a
     // call to our own reporting service, and the tighter SCM deadline exists for
@@ -424,22 +433,22 @@ async function fetchLastDeployedSha(pipelineId: string): Promise<string | undefi
     );
     if (!res.ok) {
       log.warn('Last-deploy-commit lookup failed; resolving a single commit', { status: res.status });
-      return undefined;
+      return { answered: false };
     }
     const body = await res.json() as { data?: { commitSha?: string | null } };
     const sha = body.data?.commitSha ?? undefined;
     if (!sha) {
       // A real "never deployed" answer — remember it so we ask once per container.
       noRecordedDeploy.set(pipelineId, true);
-      return undefined;
+      return { answered: true };
     }
     lastShaByPipeline.set(pipelineId, sha);
-    return sha;
+    return { sha, answered: true };
   } catch (err) {
     log.warn('Last-deploy-commit lookup errored; resolving a single commit', {
       error: (err as { name?: string })?.name ?? String(err),
     });
-    return undefined;
+    return { answered: false };
   }
 }
 
@@ -449,7 +458,7 @@ export function _resetScmForTests(): void {
   lastShaByPipeline.clear();
   noRecordedDeploy.clear();
   commitMetaCache.clear();
-  scmCooldownUntil = 0;
+  scmCooldownUntil.clear();
   githubTokenByOrg.clear();
   githubTokenMissUntil.clear();
 }

@@ -95,16 +95,6 @@ export function parseOptionalDate(raw: unknown): Date | undefined | null {
 }
 
 /**
- * Parse a string to a positive integer, returning a fallback if invalid.
- * Useful for parsing environment variables with numeric defaults.
- */
-export function parsePositiveInt(value: string | undefined, fallback: number): number {
-  if (!value) return fallback;
-  const parsed = parseInt(value, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-/**
  * Parse a query int, then clamp to `[1, max]`. Returns `defaultValue` (after
  * the same clamp) when the input is missing/invalid. Use for `limit`-style
  * query parameters where an unbounded value would cost real money.

@@ -152,6 +152,15 @@ describe('warnExpiringExemptions', () => {
     ]);
   });
 
+  it('keeps a notice for very many exemptions within what the message service accepts', async () => {
+    dueRows = Array.from({ length: 300 }, (_, i) => row(`w${i}`, 'org-a'));
+    await expect(warnExpiringExemptions(NOW)).resolves.toBe(300);
+    const [notice] = mockDeliver.mock.calls[0] as [{ subject: string; body: string }];
+    expect(notice.subject).toBe('300 compliance exemptions expire soon');
+    expect(notice.body.length).toBeLessThanOrEqual(10_000);
+    expect(notice.body).toMatch(/…and \d+ more\.$/);
+  });
+
   it('does NOT stamp an org whose notice was refused (retried next sweep)', async () => {
     dueRows = [row('w1', 'org-a'), row('w2', 'org-b')];
     mockDeliver.mockResolvedValueOnce({ ok: false, error: 'message down' }).mockResolvedValueOnce({ ok: true });

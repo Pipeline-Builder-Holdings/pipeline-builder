@@ -255,7 +255,8 @@ export function RunnersDashboard({ readOnly, parentOrgName, focusId }: {
             : p.body.shareDeploysWithTeams !== undefined
               ? (p.body.shareDeploysWithTeams ? `Teams may now deploy through ${p.runner.label}` : `Teams can no longer deploy through ${p.runner.label}`)
               : p.body.shareWithTeams ? `${p.runner.label} is now shared with teams` : `${p.runner.label} is no longer shared with teams`);
-          setRenaming(null);
+          // Only a saved rename closes the rename form: a sharing change leaves the name being typed.
+          if (p.body.label !== undefined) setRenaming(null);
           break;
         case 'test': {
           const result = data as PipelineRunnerTestResult | undefined;

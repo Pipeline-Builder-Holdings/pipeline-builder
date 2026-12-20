@@ -88,6 +88,12 @@ export default function RunnerSigningKeysPage() {
     return r.data;
   }, [isReady, user?.id]);
 
+  const applied = (p: PendingAction) => {
+    if (p.kind === 'pause') toast.success(p.paused ? 'All pipeline runs are paused' : 'Pipeline runs resumed');
+    else toast.success(`Revoked the signing key of ${p.row.orgName ?? p.row.orgId}`);
+    void deliveries.refetch();
+    void keys.refetch();
+  };
   const action = useMutation({
     fn: async (p: PendingAction, stepUpToken: string) => {
       const reason = p.reason.trim() || undefined;
@@ -97,12 +103,10 @@ export default function RunnerSigningKeysPage() {
       if (!r.success) throw new Error(r.message || 'The change was refused');
     },
     formatError: (e) => (e instanceof MfaRequiredError ? '' : formatError(e, 'Could not apply the change')),
-    onSuccess: (_r, p) => {
-      if (p.kind === 'pause') toast.success(p.paused ? 'All pipeline runs are paused' : 'Pipeline runs resumed');
-      else toast.success(`Revoked the signing key of ${p.row.orgName ?? p.row.orgId}`);
-      void deliveries.refetch();
-      void keys.refetch();
-    },
+    onSuccess: (_r, p) => applied(p),
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the write: finish here as a direct one does.
+    onStepUpResumed: (_replay, p) => applied(p),
   });
 
   if (accessDenied) return <AccessDenied denial={accessDenied} />;

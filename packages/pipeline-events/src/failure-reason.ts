@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { parseSynthFailure, SYNTH_FAILURE_MARKER, type SynthFailure } from '@pipeline-builder/pipeline-core/runtime';
-import { loadSdk, log } from './util.js';
+import { loadSdk, log, type SdkClient } from './util.js';
 
 // Structured failure reasons for failed CodeBuild actions.
 //
@@ -22,7 +22,6 @@ import { loadSdk, log } from './util.js';
 // The SDK clients come from the Lambda runtime (variable-specifier load, like
 // CodeCommit/SQS), so they are not dependencies of this package.
 
-interface SdkClient { send(command: unknown): Promise<unknown> }
 interface CodeBuildModule {
   CodeBuildClient: new (config: { region: string }) => SdkClient;
   BatchGetBuildsCommand: new (input: { ids: string[] }) => unknown;

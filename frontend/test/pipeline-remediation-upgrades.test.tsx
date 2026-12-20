@@ -70,6 +70,17 @@ describe('Plugin security fixes election', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
   });
 
+  it('keeps an unsaved election through an Apply or Dismiss, whose refresh used to reset it', async () => {
+    api.getPipelineRemediationUpgrades.mockImplementationOnce(() => ok(answer())).mockImplementation(() => ok(answer({}, [])));
+    render(<RemediationUpgradesPanel pipelineId="p1" canWrite />);
+    await screen.findByTestId('remediation-org-default');
+    fireEvent.change(election(), { target: { value: 'off' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument());
+    expect(election().value).toBe('off');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
   it('greys out Apply when the organization disallows it, and says so', async () => {
     api.getPipelineRemediationUpgrades.mockImplementation(() => ok(answer({ allowPipelineApply: false })));
     render(<RemediationUpgradesPanel pipelineId="p1" canWrite />);

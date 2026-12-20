@@ -13,6 +13,7 @@ import { ERROR_CODES, handleError } from '../utils/error-handler.js';
 import { printInfo, printSuccess } from '../utils/output-utils.js';
 import { ensurePlatformToken } from '../utils/platform-secret.js';
 import { resolveOrganizationId } from '../utils/service-account.js';
+import { readAllStdin } from '../utils/stdin.js';
 
 /**
  * `infra store-github-token` — store a GitHub token under the name the
@@ -130,13 +131,6 @@ export async function runStoreGithubToken(
     deps.print(`${outcome === 'created' ? 'Created' : 'Updated'} ${secretName} in ${region}.`);
   }
   return { secretName, regions };
-}
-
-/** All of stdin, as text. */
-async function readAllStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Buffer));
-  return Buffer.concat(chunks).toString('utf8');
 }
 
 /** One line from the terminal without echoing it. */

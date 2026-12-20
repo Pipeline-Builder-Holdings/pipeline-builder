@@ -45,7 +45,7 @@ export const INGEST_STALE_AFTER_MS = DAY_MS;
 
 type IngestState = 'never' | 'flowing' | 'stale' | 'dropping';
 
-export interface IngestStatus {
+interface IngestStatus {
   state: IngestState;
   /** The instant the copy refers to (heartbeat / last event), or null for `never`. */
   since: string | null;

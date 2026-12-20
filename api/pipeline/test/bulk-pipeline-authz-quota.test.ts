@@ -225,6 +225,16 @@ describe('bulk create — quota', () => {
     expect(payload(r)).toEqual(expect.objectContaining({ created: 1, failed: 1 }));
   });
 
+  it('an unexpected failure checking one item fails that item only; saved items keep their outcome', async () => {
+    mockElectionRefusal.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('settings read failed')).mockResolvedValue(null);
+    const r = mkRes();
+    await getHandler('post', '/bulk/create')(req({ pipelines: [item(1), item(2), item(3)].map((p) => ({ ...p, remediationUpgrades: 'apply' })) }), r);
+    expect(r.status).toHaveBeenCalledWith(207);
+    expect(payload(r)).toEqual(expect.objectContaining({
+      created: 2, failed: 1, errors: [{ index: 1, error: 'settings read failed' }],
+    }));
+  });
+
   it('answers 422 when NOTHING was saved, keeping the per-item outcomes', async () => {
     mockReserveQuota.mockResolvedValue({ exceeded: true, quota: { used: 10, limit: 10 } });
     const r = mkRes();

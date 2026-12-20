@@ -142,6 +142,20 @@ describe('dashboard home — member', () => {
     expect(container).toHaveTextContent('Canceled');
   });
 
+  it('gives the trend bars a definite height, and labels about seven days however long the window', async () => {
+    // The columns were bottom-aligned with no height of their own, so every
+    // bar's percentage height resolved to 0: the chart was only its labels. At
+    // 90 days those labels also pushed the row to several times the card's width.
+    const timeline = Array.from({ length: 30 }, (_, i) => ({ period: `2026-11-${String(i + 1).padStart(2, '0')}`, succeeded: 1, failed: 0, canceled: 0 }));
+    apiFn('getSuccessRate').mockResolvedValue({ success: true, data: { timeline } });
+    render(<DashboardPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '30d' }));
+    const chart = await screen.findByRole('img', { name: 'Runs per day: 30 passed, 0 failed, 0 canceled' });
+    expect(chart.children).toHaveLength(30);
+    for (const column of chart.children) expect(column).toHaveClass('h-full', 'min-w-0');
+    expect([...chart.children].filter((c) => c.textContent !== '')).toHaveLength(6);
+  });
+
   it('both headline reads failing is a load error with Retry, not a fresh org', async () => {
     apiFn('getExecutionCount').mockRejectedValue(new Error('exec down'));
     apiFn('listPipelines').mockRejectedValue(new Error('pipelines down'));

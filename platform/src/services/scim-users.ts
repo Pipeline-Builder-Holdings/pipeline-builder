@@ -62,7 +62,7 @@
  *                 and handed back for the controller to audit.
  */
 
-import { createLogger } from '@pipeline-builder/api-core';
+import { createLogger, isDuplicateKeyError } from '@pipeline-builder/api-core';
 import { Types, type ClientSession } from 'mongoose';
 import { idpGroupMappingService } from './idp-group-mapping-service.js';
 import { revokePendingInvitationsSentBy, type RevokedInvitation } from './inviter-exit.js';
@@ -94,13 +94,13 @@ import {
 } from './scim-filter.js';
 import { groupIndex, scimBaseUrl, userResource } from './scim-render.js';
 import { SCIM_LIST_SCHEMA } from '../constants/scim.js';
+import { freeUsername } from '../helpers/free-username.js';
 import { toOrgId } from '../helpers/org-id.js';
 import { pooledSeatUsage, withSeatGuard } from '../helpers/seats.js';
 import { publishUserRevocation } from '../helpers/session-revocation.js';
 import { emailDomain, ownsVerifiedDomain } from '../helpers/sso-enforcement.js';
 import UserOrganization, { type ScimMembershipState, type UserOrganizationDocument } from '../models/user-organization.js';
 import User, { type UserDocument } from '../models/user.js';
-import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 
 const logger = createLogger('scim-service');
@@ -284,7 +284,7 @@ export async function createUser(ctx: ScimContext, body: Record<string, unknown>
 
   const email = resolveEmail(body);
   const attrs = scimAttributes(body);
-  const active = body.active === undefined ? true : body.active === true;
+  const active = requestedActive(body) ?? true;
 
   // AUTHORITY: the org must have proven it owns the address's domain, exactly as
   // an SSO identity must be trusted before it becomes a membership. Without this
@@ -357,14 +357,9 @@ async function createMembership(
       }, async () => {
         let user: (UserDocument & { _id: Types.ObjectId }) | null = input.existingUser;
         if (!user) {
-          // The local part may already be someone's username; probe for a free one
-          // (same loop as the invitation and OAuth provisioning paths).
-          const base = email.split('@')[0].replace(/[^a-z0-9_-]/g, '').slice(0, 30) || 'user';
-          let username = base;
-          for (let suffix = 1; await User.exists({ username }).session(session); suffix += 1) username = `${base}${suffix}`;
           user = new User({
             email,
-            username,
+            username: await freeUsername([email.split('@')[0]], { session }),
             // The directory authenticated the address and the org has proven it owns
             // the domain — the same standing an SSO-provisioned identity gets.
             isEmailVerified: true,
@@ -502,10 +497,16 @@ async function setActive(ctx: ScimContext, membership: UserOrganizationDocument,
   return { changed: ['active'], revokedInvitations };
 }
 
+/** The `active` a POST/PUT body asks for, or undefined when it states none
+ *  (RFC 7643 §2.5: null is the same as absent). */
+function requestedActive(body: Record<string, unknown>): boolean | undefined {
+  return body.active === undefined || body.active === null ? undefined : asBoolean(body.active);
+}
+
 /** PUT /Users/:id — replace the directory-owned attributes and the active flag. */
 export async function replaceUser(ctx: ScimContext, id: string, body: Record<string, unknown>): Promise<ScimWriteOutcome<ScimUserResource>> {
   const membership = await requireMembership(ctx.orgId, id);
-  const active = body.active === undefined ? membership.isActive : body.active === true;
+  const active = requestedActive(body) ?? membership.isActive;
 
   // A PUT that only turns someone off IS a deactivation and survives a
   // downgrade; anything else in the body is an update and does not. Decided on
@@ -536,6 +537,17 @@ export async function replaceUser(ctx: ScimContext, id: string, body: Record<str
     ...(flip.revokedInvitations.length > 0 ? { revokedInvitations: flip.revokedInvitations } : {}),
   };
 }
+
+/** The text attributes a PATCH may set or clear: lower-cased SCIM path → the
+ *  stored field (paths are case-insensitive, RFC 7643 §2.1). */
+const PATCHABLE_ATTRIBUTES = {
+  'username': 'userName',
+  'externalid': 'externalId',
+  'displayname': 'displayName',
+  'name.givenname': 'givenName',
+  'name.familyname': 'familyName',
+} as const satisfies Record<string, keyof ReturnType<typeof scimAttributes>>;
+
 /**
  * PATCH /Users/:id (RFC 7644 §3.5.2).
  *
@@ -557,15 +569,13 @@ export async function patchUser(ctx: ScimContext, id: string, ops: unknown): Pro
   for (const { op, raw } of operations) {
     for (const [path, value] of patchPairs(raw)) {
       const attr = path.toLowerCase();
-      const cleared = op === 'remove' ? null : value;
-      switch (attr) {
-        case 'active': nextActive = op === 'remove' ? false : asBoolean(value); break;
-        case 'username': attrs.userName = cleared === null ? null : String(cleared); break;
-        case 'externalid': attrs.externalId = cleared === null ? null : String(cleared); break;
-        case 'displayname': attrs.displayName = cleared === null ? null : String(cleared); break;
-        case 'name.givenname': attrs.givenName = cleared === null ? null : String(cleared); break;
-        case 'name.familyname': attrs.familyName = cleared === null ? null : String(cleared); break;
-        default: ignored += 1; break;
+      if (attr === 'active') {
+        nextActive = op === 'remove' ? false : asBoolean(value);
+      } else if (Object.hasOwn(PATCHABLE_ATTRIBUTES, attr)) {
+        const cleared = op === 'remove' || value === undefined || value === null;
+        attrs[PATCHABLE_ATTRIBUTES[attr as keyof typeof PATCHABLE_ATTRIBUTES]] = cleared ? null : String(value);
+      } else {
+        ignored += 1;
       }
     }
   }

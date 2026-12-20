@@ -3,7 +3,7 @@
 
 import type { ApiCore } from '../core';
 import { buildQuery } from '../util';
-import type { ApiResponse, Organization, PlanTier } from '@/types';
+import type { ApiResponse, PageInfo, Organization, PlanTier } from '@/types';
 import type { OrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { OrgTeamRef } from './organizations-hierarchy';
 
@@ -22,7 +22,7 @@ export function organizationLifecycleApi(core: ApiCore) {
      *  the ids a page shows rather than paging the fleet. `opts.signal` cancels
      *  the request on the wire (shared query cache / debounced pickers). */
     listOrganizations: async (params?: { search?: string; tier?: PlanTier; ids?: string; offset?: number; limit?: number }, opts?: { signal?: AbortSignal }) => {
-      return core.request<ApiResponse<{ organizations: OrganizationListItem[]; pagination: { total: number; offset: number; limit: number; hasMore: boolean } }>>(`/api/organizations${buildQuery(params)}`, { signal: opts?.signal });
+      return core.request<ApiResponse<{ organizations: OrganizationListItem[]; pagination: PageInfo }>>(`/api/organizations${buildQuery(params)}`, { signal: opts?.signal });
     },
 
     deleteOrganization: async (id: string, stepUpToken?: string) => {

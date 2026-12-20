@@ -1,13 +1,12 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { registry } from '../registry.js';
+import { BEARER_AUTH, registerPath } from '../operations.js';
 
 const tags = ['Billing'];
-const auth = [{ bearerAuth: [] }];
 
 export function registerBillingRoutes(): void {
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/billing/plans',
     summary: 'List active plans',
@@ -16,7 +15,7 @@ export function registerBillingRoutes(): void {
     responses: { 200: { description: 'List of active billing plans' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/billing/plans/{planId}',
     summary: 'Get plan by ID',
@@ -24,43 +23,43 @@ export function registerBillingRoutes(): void {
     responses: { 200: { description: 'Plan details' }, 404: { description: 'Plan not found' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/billing/subscriptions',
     summary: 'Create subscription',
     description: 'Create a new billing subscription for the current organization.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 201: { description: 'Subscription created' }, 400: { description: 'Validation error' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/billing/subscriptions',
     summary: 'List subscriptions',
     description: 'List billing subscriptions for the current organization.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'List of subscriptions' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'put',
     path: '/billing/subscriptions/{id}',
     summary: 'Update subscription',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Subscription updated' }, 404: { description: 'Not found' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/billing/subscriptions/{id}/cancel',
     summary: 'Cancel subscription',
     description: 'Cancel the subscription at the end of the current period. Requires `billing:manage`, the root org, '
       + 'and a step-up token. Refused for a subscription AWS Marketplace manages.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: {
       200: { description: 'Subscription set to cancel at period end' },
       401: { description: 'STEP_UP_REQUIRED — no step-up token' },
@@ -68,7 +67,7 @@ export function registerBillingRoutes(): void {
     },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/billing/marketplace/resolve',
     summary: 'Resolve an AWS Marketplace registration',
@@ -78,13 +77,13 @@ export function registerBillingRoutes(): void {
     responses: { 200: { description: 'Pending registration' }, 201: { description: 'Registration resolved' }, 400: { description: 'Missing or invalid token' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/billing/marketplace/claim',
     summary: 'Claim an AWS Marketplace registration',
     description: 'Bind a resolved Marketplace registration to the caller\'s organization. Requires `billing:manage`.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: {
       201: { description: 'Registration bound to the organization' },
       400: { description: 'registrationRef is required' },
@@ -93,7 +92,7 @@ export function registerBillingRoutes(): void {
     },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/billing/marketplace/sns',
     summary: 'AWS Marketplace license events',
@@ -108,13 +107,13 @@ export function registerBillingRoutes(): void {
     },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/billing/marketplace/entitlements',
     summary: 'Current AWS Marketplace entitlements',
     description: 'The organization\'s current Marketplace entitlements. Requires `billing:read`.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Entitlements' } },
   });
 }

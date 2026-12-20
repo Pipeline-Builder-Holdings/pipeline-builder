@@ -18,7 +18,8 @@
  * Handles the `# escape=` parser directive, line continuations (with comment
  * lines inside a continuation skipped, as Docker does), `key=value` pairs with
  * double quotes (backslash escapes) or single quotes (literal), and the legacy
- * `LABEL key value` form.
+ * `LABEL key value` form. A heredoc's body (`RUN <<EOF … EOF`) is script or file
+ * content, so none of its lines is read as an instruction.
  */
 
 /** Max Dockerfile text read (bytes). Larger inputs are truncated, never parsed whole. */
@@ -64,13 +65,32 @@ function escapeCharOf(lines: string[]): string {
   return '\\';
 }
 
+/** The heredocs an instruction opens (`<<EOF`, `<<-EOF`, `<<"EOF"`), in order. Only RUN, COPY and ADD take one. */
+function heredocsOf(instruction: string): Array<{ name: string; stripTabs: boolean }> {
+  if (!/^(?:RUN|COPY|ADD)\s/i.test(instruction)) return [];
+  return [...instruction.matchAll(/(?<=\s)\d*<<(-?)(["']?)([A-Za-z_][\w.-]*)\2(?=\s|$)/g)]
+    .map((m) => ({ stripTabs: m[1] === '-', name: m[3]! }));
+}
+
+/** The index of the last line of `instruction`'s heredoc bodies, or `at` when it opens none (or one is unterminated). */
+function skipHeredocs(lines: string[], at: number, instruction: string): number {
+  let end = at;
+  for (const { name, stripTabs } of heredocsOf(instruction)) {
+    const close = lines.findIndex((l, i) => i > end && (stripTabs ? l.replace(/^\t+/, '') : l) === name);
+    if (close < 0) return at;
+    end = close;
+  }
+  return end;
+}
+
 /** Physical lines → logical instructions (continuations joined, comments dropped). */
 function logicalLines(content: string): string[] {
   const lines = content.slice(0, MAX_DOCKERFILE_CHARS).replace(/\r\n?/g, '\n').split('\n');
   const esc = escapeCharOf(lines);
   const out: string[] = [];
   let current: string | null = null;
-  for (const raw of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!;
     const trimmed = raw.trim();
     if (current === null && (trimmed === '' || trimmed.startsWith('#'))) continue;
     // Docker skips comment and empty lines inside a continuation.
@@ -79,8 +99,10 @@ function logicalLines(content: string): string[] {
     const body = continued ? raw.replace(/\s+$/, '').slice(0, -1) : raw;
     current = current === null ? body : `${current}${body}`;
     if (!continued) {
-      out.push(current.trim());
+      const instruction = current.trim();
+      out.push(instruction);
       current = null;
+      i = skipHeredocs(lines, i, instruction);
     }
   }
   if (current !== null && current.trim()) out.push(current.trim());

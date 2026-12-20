@@ -9,6 +9,9 @@ import { API_URL, parseRetryAfterSeconds } from '../util';
 import { SessionClient } from './session';
 import { CLIENT_TYPE, CLIENT_TYPE_HEADER, SESSION_EXPIRED_CODE, SESSION_REFRESH_UNAVAILABLE, type SessionEndReason } from './shared';
 
+/** How one `/auth/refresh` attempt ended. */
+type RefreshOutcome = 'ok' | 'rejected' | 'expired' | 'throttled' | 'transient' | 'failed';
+
 /** Web Locks name that serializes token refreshes across this browser's tabs. */
 const REFRESH_LOCK_NAME = 'pipeline-builder:auth-refresh';
 
@@ -231,15 +234,15 @@ export abstract class RefreshingClient extends SessionClient {
    *  - `failed`    anything else (other 4xx, 2xx without a token) — not retried,
    *                but not proof the session is over either
    */
-  private async attemptRefresh(generation: number, opts?: { keepAccessToken?: boolean }): Promise<'ok' | 'rejected' | 'expired' | 'throttled' | 'transient' | 'failed'> {
-    let response: Response;
-    // Bounded: this runs inside the cross-tab lock, so a request that never
-    // settles would hold it for good (see REFRESH_REQUEST_TIMEOUT_MS). A timeout
-    // is an outage, not a verdict on the cookie — 'transient', retried, session kept.
+  private async attemptRefresh(generation: number, opts?: { keepAccessToken?: boolean }): Promise<RefreshOutcome> {
+    // Bounded, body included: this runs inside the cross-tab lock, so a request
+    // (or a body) that never settles would hold it for good (see
+    // REFRESH_REQUEST_TIMEOUT_MS). A timeout is an outage, not a verdict on the
+    // cookie — 'transient', retried, session kept.
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REFRESH_REQUEST_TIMEOUT_MS);
     try {
-      response = await fetch(`${API_URL}/api/auth/refresh`, {
+      const response = await fetch(`${API_URL}/api/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', [CLIENT_TYPE_HEADER]: CLIENT_TYPE },
         credentials: 'same-origin',
@@ -249,11 +252,21 @@ export abstract class RefreshingClient extends SessionClient {
         body: JSON.stringify({ activity: this.activityForRefresh() }),
         signal: controller.signal,
       });
+      return await this.readRefreshAnswer(response, controller.signal, generation, opts);
     } catch {
       return 'transient';
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** What a `/auth/refresh` response means for the session; adopts the new token on success. */
+  private async readRefreshAnswer(
+    response: Response,
+    signal: AbortSignal,
+    generation: number,
+    opts?: { keepAccessToken?: boolean },
+  ): Promise<RefreshOutcome> {
     // Decide from the REAL HTTP status, never a body `statusCode` field — a proxy
     // may inject/lie about it (mirrors request()).
     const statusCode = response.status;
@@ -279,6 +292,7 @@ export abstract class RefreshingClient extends SessionClient {
 
     // Any JSON value can come back (`null` included); only an object can carry a token.
     const data: unknown = await response.json().catch(() => null);
+    if (data === null && signal.aborted) return 'transient'; // the body stalled, so nothing was answered
     const envelope = data && typeof data === 'object' ? data as { data?: unknown; accessToken?: unknown } : null;
     // The token lives in data.data (standardized envelope) or on the body itself.
     const inner = envelope?.data && typeof envelope.data === 'object' ? envelope.data as AuthTokens : null;

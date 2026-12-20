@@ -314,18 +314,16 @@ function idempotencyStoreKey(req: Request, key: string): string | undefined {
   return `${req.method}:${routePath}:${orgId}:${sub ?? '-'}:${key}`;
 }
 
-/** The response's Content-Type header, when set (test doubles may lack getHeader). */
-function responseContentType(res: Response): string | undefined {
+/** One string response header, when set (test doubles may lack getHeader). */
+function responseHeader(res: Response, name: string): string | undefined {
   const getHeader = (res as { getHeader?: (name: string) => unknown }).getHeader;
-  const ct = typeof getHeader === 'function' ? getHeader.call(res, 'Content-Type') : undefined;
-  return typeof ct === 'string' && ct ? ct : undefined;
+  const value = typeof getHeader === 'function' ? getHeader.call(res, name) : undefined;
+  return typeof value === 'string' && value ? value : undefined;
 }
 
-/** The response's Location header, when set (kept for a body-omitted replay). */
-function responseLocation(res: Response): string | undefined {
-  const getHeader = (res as { getHeader?: (name: string) => unknown }).getHeader;
-  const loc = typeof getHeader === 'function' ? getHeader.call(res, 'Location') : undefined;
-  return typeof loc === 'string' && loc ? loc : undefined;
+/** The reservation placeholder of a request in flight for at most `ttlMs`. */
+function pendingEntry(fingerprint: string, ttlMs: number): CachedEntry {
+  return { statusCode: 0, fingerprint, body: null, bodyKind: 'empty', pending: true, expiresAt: Date.now() + ttlMs };
 }
 
 /** Bytes an encoded body takes in the store (what the cap is measured on). */
@@ -504,7 +502,7 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
       // with the same key got there first and is in-flight → 409.
       const won = await store.reserve(
         fullKey,
-        { statusCode: 0, fingerprint, body: null, bodyKind: 'empty', pending: true, expiresAt: Date.now() + pendingTtlMs },
+        pendingEntry(fingerprint, pendingTtlMs),
         pendingTtlSec,
       );
       if (!won) {
@@ -522,7 +520,7 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
         const extendedMs = Math.max(pendingTtlMs, ms);
         store.set(
           fullKey,
-          { statusCode: 0, fingerprint, body: null, bodyKind: 'empty', pending: true, expiresAt: Date.now() + extendedMs },
+          pendingEntry(fingerprint, extendedMs),
           Math.ceil(extendedMs / 1000),
         ).catch((err) => {
           logger.warn('Idempotency reservation extension failed', { keyHash: logKey(fullKey), error: errorMessage(err) });
@@ -561,7 +559,7 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
 
       const cacheSuccess = (): void => {
         if (settled) return;
-        const contentType = responseContentType(res);
+        const contentType = responseHeader(res, 'Content-Type');
         if (streamed || /^text\/event-stream\b/i.test(contentType ?? '')) {
           // A streamed body can't be replayed faithfully (only the first chunk,
           // if anything, was seen) — skip storing and free the key.
@@ -576,7 +574,7 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
         // spool. Over the cap, keep the dedupe (status + Location) without the body.
         let entryBody: Partial<CachedEntry> = { ...encoded, ...(contentType ? { contentType } : {}) };
         if (encodedBodyBytes(encoded) > apiServerConfig.idempotency.maxBodyBytes) {
-          const location = responseLocation(res);
+          const location = responseHeader(res, 'Location');
           entryBody = { body: null, bodyKind: 'empty', bodyOmitted: true, ...(location ? { location } : {}) };
           emitCounter('idempotency_body_omitted_total');
           logger.debug('Idempotency body omitted from cache (over cap)', { keyHash: logKey(fullKey) });

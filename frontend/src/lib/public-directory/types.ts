@@ -146,9 +146,7 @@ export interface ListingDetail extends ListingCard {
   successRate30d?: number | null;
 }
 
-// Re-exported from api-core so the server and the client cannot drift: this
-// was a second, identical declaration of a shape that crosses the wire.
-;
+/** The published per-component scores; a component the server could not score is absent. */
 export type HealthBreakdown = Partial<Record<string, HealthComponentScore>>;
 
 /** A publisher's public response to a review. `bodyHtml` is server-sanitized. */

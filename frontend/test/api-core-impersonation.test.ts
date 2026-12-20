@@ -198,6 +198,30 @@ describe('ApiCore.endImpersonation', () => {
     expect(tokenOf(core)).toBe(OPERATOR_TOKEN);
   });
 
+  // Stopping while the auth service is down: the operator's session is intact,
+  // so it must not be signed out — here or (the sign-out is broadcast) in every
+  // other tab. The next page restores it, and revokes what could not be revoked now.
+  it('keeps the operator session, and the revoke for the next page, when the restore fails transiently', async () => {
+    jest.useFakeTimers();
+    const core = impersonatingCore('req-down');
+    global.fetch = jest.fn<AnyFn>(async () => { throw new TypeError('network down'); }) as unknown as typeof fetch;
+    const done = core.endImpersonation();
+    await jest.advanceTimersByTimeAsync(60_000);
+    await done;
+    jest.useRealTimers();
+    expect(core.isImpersonating()).toBe(false);
+
+    const revoked: string[] = [];
+    global.fetch = jest.fn<AnyFn>(async (url: string) => {
+      if (url.includes('/revoke')) revoked.push(url);
+      return refreshResponse();
+    }) as unknown as typeof fetch;
+    const nextPage = new ApiCore();
+    await expect(nextPage.restoreSession()).resolves.toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(revoked).toEqual([expect.stringContaining('req-down/revoke')]);
+  });
+
   it('forgets the request id, so a later stop cannot revoke a stale session', async () => {
     const core = impersonatingCore('req-7');
     jest.spyOn(core, 'request').mockResolvedValue({} as never);

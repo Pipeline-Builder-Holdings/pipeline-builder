@@ -28,7 +28,7 @@ function runnerName(r: Pick<RegisterRunner, 'label' | 'isOwn' | 'ownerOrgName'>)
 }
 
 /** The runners a pipeline can use, and which one is chosen. */
-export interface RunnerChoiceState {
+interface RunnerChoiceState {
   facts: RegisterRunnersDto | null;
   /** The first read is in flight. */
   loading: boolean;

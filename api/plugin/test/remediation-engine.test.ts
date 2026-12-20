@@ -80,6 +80,7 @@ function fakeWorld(packages: Array<{ f: CanaryFixture; finding: PluginScanFindin
     },
     async imageConfig() { return { user: '1000:1000', entrypoint: null, cmd: ['bash'], workingDir: '/app' }; },
     async layerIds() { return ['sha256:layer-base']; },
+    async imageUser() { return ''; },
     async smokeTest(ref: ImageRef) { if (fake.smokeFails(trees.get(ref.digest) ?? new Map())) throw new Error('smoke'); },
     async resolveDigest() { return opts.resolve ?? null; },
     async runTool() { /* lockfiles regenerate in a tool build in production */ },

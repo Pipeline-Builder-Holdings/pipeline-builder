@@ -5,7 +5,6 @@ import { describe, it, expect } from '@jest/globals';
 
 import {
   VisibilitySchema,
-  SortOrderSchema,
   BooleanQuerySchema,
   UUIDSchema,
   UUIDPrefixSchema,
@@ -24,17 +23,6 @@ describe('VisibilitySchema', () => {
   it('should reject invalid values', () => {
     expect(() => VisibilitySchema.parse('protected')).toThrow();
     expect(() => VisibilitySchema.parse('')).toThrow();
-  });
-});
-
-describe('SortOrderSchema', () => {
-  it('should accept asc and desc', () => {
-    expect(SortOrderSchema.parse('asc')).toBe('asc');
-    expect(SortOrderSchema.parse('desc')).toBe('desc');
-  });
-
-  it('should reject invalid values', () => {
-    expect(() => SortOrderSchema.parse('ascending')).toThrow();
   });
 });
 

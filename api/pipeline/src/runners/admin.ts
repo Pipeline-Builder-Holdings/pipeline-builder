@@ -295,6 +295,7 @@ export async function registerRunner(deps: RunnerDeps, orgId: string, userId: st
   const pong = await requirePong(deps, draft, userId);
   const stored = await labelSafe(input.label, () => deps.store.insertRunner({
     ...draft,
+    ...pong.pin,
     version: pong.runnerVersion ?? null,
     regions: input.regions ?? pong.regions ?? [],
     capabilities: pong.capabilities ?? [],
@@ -352,6 +353,7 @@ export async function updateRunner(deps: RunnerDeps, orgId: string, userId: stri
         consecutiveFailures: 0,
         lastDeliveryAt: new Date(deps.now()),
         ...(pong.runnerVersion ? { version: pong.runnerVersion } : {}),
+        ...pong.pin,
         ...scope,
         ...(runner.status === 'pending' ? { status: 'active' } : {}),
       });

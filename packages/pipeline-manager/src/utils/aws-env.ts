@@ -40,6 +40,8 @@ export function resolveAwsRegion(override?: string): string {
  * as a warning so a silently-ignored flag isn't a surprise.
  */
 export function applyAwsProfile(profile?: string): void {
+  // Already in force (an earlier call set it, or the caller's environment did): nothing is ignored.
+  if (!process.env.AWS_ACCESS_KEY_ID && process.env.AWS_PROFILE === profile) return;
   if (profile && !process.env.AWS_ACCESS_KEY_ID && !process.env.AWS_PROFILE) {
     process.env.AWS_PROFILE = profile;
   } else if (profile && profile !== 'default') {

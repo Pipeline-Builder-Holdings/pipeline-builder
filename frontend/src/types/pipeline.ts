@@ -272,7 +272,7 @@ export interface OrgScorecardHistory {
  * - `public`  — shared with the org and its teams (needs `pipelines:publish`);
  *               the system org's public templates are the catalog every org sees
  */
-export type TemplateVisibility = 'private' | 'org' | 'public';
+export type TemplateVisibility = Visibility;
 
 /** Golden-path pipeline template (parameterized starter). */
 export interface PipelineTemplate {

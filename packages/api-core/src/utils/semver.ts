@@ -28,6 +28,9 @@
 
 // -- Parsing ------------------------------------------------------------------
 
+/** An exact semver (no range): `1.2.3`, optionally `-prerelease` and `+build`: the version a plugin or a toolchain field states. */
+export const EXACT_SEMVER_PATTERN = /^\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?(\+[a-zA-Z0-9.-]+)?$/;
+
 /** A parsed `major.minor.patch[-prerelease][+build]` version. */
 export interface SemverParts {
   major: number;

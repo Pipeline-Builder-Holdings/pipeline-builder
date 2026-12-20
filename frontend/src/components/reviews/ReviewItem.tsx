@@ -43,7 +43,7 @@ export function ReplyBlock({ reply }: { reply: ReviewReply }) {
 }
 
 /** What the viewer may do with a review; null for a guest. */
-export interface ReviewViewer {
+interface ReviewViewer {
   isOwn: boolean;
   helpful: boolean;
   reported: boolean;

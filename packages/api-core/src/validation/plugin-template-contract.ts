@@ -17,7 +17,7 @@
 export const PLUGIN_TEMPLATE_SCOPE_ROOTS = ['pipeline', 'plugin', 'env'] as const;
 
 /** Spec fields whose strings may carry `{{ ... }}` templates. */
-export const PLUGIN_TEMPLATABLE_FIELDS = ['description', 'commands', 'installCommands', 'env', 'buildArgs'] as const;
+const PLUGIN_TEMPLATABLE_FIELDS = ['description', 'commands', 'installCommands', 'env', 'buildArgs'] as const;
 
 /** True when a walked field path (`commands[2]`, `env.STAGE`) is templatable. */
 export function isPluginTemplatableField(field: string): boolean {

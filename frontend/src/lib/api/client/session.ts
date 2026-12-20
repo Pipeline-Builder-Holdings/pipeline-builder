@@ -431,10 +431,10 @@ export abstract class SessionClient {
   }
 
   /** If response contains an access token, store it. */
-  applyTokens(response: ApiResponse<{ accessToken: string; expiresIn?: number }>): void {
+  applyTokens(response: ApiResponse<{ accessToken?: string; expiresIn?: number }>): void {
     const tokens = response.data;
     if (response.success && tokens?.accessToken) {
-      this.setTokens(tokens);
+      this.setTokens({ ...tokens, accessToken: tokens.accessToken });
     }
   }
 

@@ -315,7 +315,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
             emailAuthoritative: authoritative !== 'unknown',
           },
           alertDestinations: destinations.ok
-            ? { count: dests.length, byChannel: countBy(dests.map((d) => String(d.channel ?? 'unknown'))), destinations: dests.slice(0, MAX_ROWS) }
+            ? { count: dests.length, byChannel: Object.fromEntries(countBy(dests.map((d) => String(d.channel ?? 'unknown')))), destinations: dests.slice(0, MAX_ROWS) }
             : { unavailable: destinations.unavailable },
           pluginSecurityNotifications: pluginPrefs.ok
             ? {
@@ -385,8 +385,8 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
           const r = asRecord(i);
           const advisories = asArray(r.advisories).map((a) => asRecord(a));
           // The smallest version that clears every advisory covering this
-          // resolution: the highest `fixedVersion` among them (an advisory with
-          // no fix contributes none, and leaves `clearedBy` null).
+          // resolution: the highest `fixedVersion` among them. Null while any of
+          // them has no fix, since then no version clears them all.
           const fixes = advisories.map((a) => a.fixedVersion).filter((v): v is string => typeof v === 'string');
           return {
             id: r.id,
@@ -403,7 +403,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
             inherited: r.inherited === true,
             advisories: advisories.slice(0, MAX_ROWS).map((a) => ({ id: a.id, severity: a.severity, summary: asUntrusted(a.summary, CAP.summary), fixedVersion: a.fixedVersion ?? null, blocking: a.blocking === true })),
             upgrade: shapeUpgrade(r.upgrade),
-            clearedBy: fixes.length ? fixes.sort(compareVersions).at(-1) ?? null : null,
+            clearedBy: fixes.length === advisories.length ? fixes.sort(compareVersions).at(-1) ?? null : null,
             // An approval-gated install cannot simply be PATCHed by this member;
             // propose_install_change files it into the org's approval queue.
             needsApproval: r.needsApproval === true,
@@ -419,7 +419,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
           recommendation: exposed.length === 0
             ? 'No install resolves to a version carrying a published advisory.'
             : exposed
-              .map((i) => `${i.listing}: ${i.resolvedVersion ?? 'unresolved'} → ${i.clearedBy ?? i.upgrade?.version ?? 'no fixed version published'}`)
+              .map((i) => `${i.listing}: ${i.resolvedVersion ?? 'unresolved'} → ${i.clearedBy ?? i.upgrade?.version ?? (i.advisories.some((a) => a.fixedVersion !== null) ? 'no published version clears every advisory' : 'no fixed version published')}`)
               .slice(0, MAX_ROWS),
         };
       },
@@ -669,16 +669,16 @@ function unwrapList(value: unknown, key: string): unknown {
 }
 
 /** The most frequent non-null entry, or null. */
-function topOf(values: unknown[]): unknown {
+function topOf(values: unknown[]): string | null {
   const counts = countBy(values.filter((v) => v !== null && v !== undefined).map(String));
-  const [top] = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const [top] = [...counts].sort((a, b) => b[1] - a[1]);
   return top ? top[0] : null;
 }
 
-/** Frequency map. */
-function countBy(values: string[]): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const v of values) out[v] = (out[v] ?? 0) + 1;
+/** Frequency map (a Map: a counted name may be `constructor`). */
+function countBy(values: string[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const v of values) out.set(v, (out.get(v) ?? 0) + 1);
   return out;
 }
 

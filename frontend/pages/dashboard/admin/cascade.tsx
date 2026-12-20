@@ -82,6 +82,10 @@ export default function CascadeOutboxPage() {
     return r.data;
   }, [isReady, user?.id, !!accessDenied, status, kind, subjectId, offset]);
 
+  const queued = (r: Awaited<ReturnType<typeof api.redriveCascadeLeg>>, p: PendingRedrive) => {
+    toast.success(r.message || `Cascade leg to ${p.leg.service} queued for redelivery`);
+    void legs.refetch();
+  };
   const redrive = useMutation({
     fn: async (p: PendingRedrive, stepUpToken: string) => {
       const reason = p.reason.trim();
@@ -90,10 +94,10 @@ export default function CascadeOutboxPage() {
       return r;
     },
     formatError: (e) => (e instanceof MfaRequiredError ? '' : formatError(e, 'Could not redrive the leg')),
-    onSuccess: (r, p) => {
-      toast.success(r.message || `Cascade leg to ${p.leg.service} queued for redelivery`);
-      void legs.refetch();
-    },
+    onSuccess: queued,
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the write: finish here as a direct one does.
+    onStepUpResumed: (replay, p) => queued(replay as Parameters<typeof queued>[0], p),
     // A 409 (delivered meanwhile) or 404 means the row on screen is stale.
     onError: () => { void legs.refetch(); },
   });

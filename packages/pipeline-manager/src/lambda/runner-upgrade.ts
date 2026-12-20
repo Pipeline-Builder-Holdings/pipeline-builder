@@ -34,8 +34,9 @@ import {
   deployBuildState, isNewerStableVersion, isRunnerUpgradeResultCode, RUNNER_UPGRADE_STAGES, UPGRADE_JOB_ENV, upgradeProjectName,
   type DeployBuildState, type RunClaims, type RunnerUpgradeResultCode, type RunnerUpgradeStage, type RunnerUpgradeStatusReply, type UPGRADE_JOB_OVERRIDE_ENV,
 } from '@pipeline-builder/api-core/pipeline-runners';
-import { envOf, errName, exportedOf, projectBuild, provisioningFailed, recentBuilds, type JobBuild } from './codebuild-job.js';
+import { envOf, exportedOf, projectBuild, provisioningFailed, recentBuilds, type JobBuild } from './codebuild-job.js';
 import type { Sender } from './pipeline-tag.js';
+import { errName } from '../utils/aws-error.js';
 
 /** The upgrade half of the runner's configuration (from the stack; `enabled: false` = EnableSelfUpgrade off). */
 export type UpgradeConfig = { enabled: false } | { enabled: true; projectName: string };

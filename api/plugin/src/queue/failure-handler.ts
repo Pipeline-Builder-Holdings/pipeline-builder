@@ -16,7 +16,7 @@ import { runWithTenantContext } from '@pipeline-builder/pipeline-data';
 import type { Job } from 'bullmq';
 
 import { buildTrigger, chargeBuildCredits } from './build-credits.js';
-import { classifyFailure, isFinalAttempt, recordBuildEvent, summarizeBuildFailure } from './build-failures.js';
+import { classifyFailure, isFinalAttempt, isTimeoutMessage, recordBuildEvent, summarizeBuildFailure } from './build-failures.js';
 import { releasePluginQuota } from './build-quota.js';
 import { cleanupBuildArtifacts, markBuildContextCleaned } from './build-workspace.js';
 import { dlqJobId, getBuildCfg, getDeadLetterQueue, totalAttemptBudget } from './connections.js';
@@ -74,7 +74,7 @@ export function createBuildFailedHandler(sseManager: SSEManager, quotaService: Q
 
       // Prometheus counter. `plugin_name` is intentionally omitted to keep the
       // label set bounded -- per-plugin drill-down is served via Loki.
-      const isTimeout = /timed out|timeout/i.test(error.message);
+      const isTimeout = isTimeoutMessage(error.message);
       incCounter('plugin_builds_total', {
         status: isTimeout ? 'timeout' : 'failed',
         org_id: orgId ?? 'unknown',

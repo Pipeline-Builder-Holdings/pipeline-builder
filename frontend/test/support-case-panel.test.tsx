@@ -12,9 +12,10 @@ import type { AnyFn } from './helpers/mock-fn';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
 const setSupportCaseStatus = jest.fn<AnyFn>();
+const transferSupportCase = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
   __esModule: true,
-  default: { setSupportCaseStatus: (...a: unknown[]) => setSupportCaseStatus(...a), transferSupportCase: jest.fn() },
+  default: { setSupportCaseStatus: (...a: unknown[]) => setSupportCaseStatus(...a), transferSupportCase: (...a: unknown[]) => transferSupportCase(...a) },
 }));
 
 import { SupportCasePanel } from '../src/components/message/SupportCasePanel';
@@ -53,4 +54,14 @@ describe('SupportCasePanel status select', () => {
     expect(screen.getByRole('combobox', { name: 'Hand over to another support contact' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Close case' })).toHaveAttribute('aria-disabled', 'true');
   });
+});
+
+it('a refused handover leaves the picker on its prompt, so the same contact can be picked again', async () => {
+  transferSupportCase.mockResolvedValue({ success: false, message: 'Not now' });
+  render(<SupportCasePanel supportCase={kase('open')} contacts={[{ userId: 'u1' }, { userId: 'u2' }]} />);
+  const select = screen.getByRole('combobox', { name: 'Hand over to another support contact' }) as HTMLSelectElement;
+  fireEvent.change(select, { target: { value: 'u2' } });
+  expect(await screen.findByText('Not now')).toBeInTheDocument();
+  expect(transferSupportCase).toHaveBeenCalledWith('t1', 'u2');
+  expect(select.value).toBe('');
 });

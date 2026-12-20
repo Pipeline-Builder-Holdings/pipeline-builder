@@ -1,20 +1,22 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Layers, RotateCcw, Trash2 } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { RelativeTime } from '@/components/ui/RelativeTime';
+import { RetryError } from '@/components/ui/RetryError';
 import { useToast } from '@/components/ui/Toast';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
+import { formatError } from '@/lib/constants';
 import type { Plugin } from '@/types';
 import { describeBatchResult, pluginByNameError } from './DeletePluginDialog';
 
 /** One "Delete plugin" action: every version it soft-deleted under one batch id. */
-export interface DeletedPluginBatch {
+interface DeletedPluginBatch {
   name: string;
   batchId: string;
   versions: string[];
@@ -43,10 +45,15 @@ export function groupDeletedBatches(rows: ReadonlyArray<Pick<Plugin, 'name' | 'v
  * each "Delete plugin" batch. Both act on THAT batch only (never on versions
  * deleted earlier on their own) and both need a step-up. The per-version
  * Restore / Purge in Recently deleted below stay as they are.
+ * `canWriteRow` is the per-version write rule that panel uses too: the server
+ * skips every version it refuses, so a batch with none left offers no action.
  */
-export function DeletedPluginBatches({ onChanged }: { onChanged?: () => void }) {
+export function DeletedPluginBatches({ onChanged, canWriteRow = () => true }: {
+  onChanged?: () => void;
+  canWriteRow?: (row: Pick<Plugin, 'visibility' | 'createdBy'>) => boolean;
+}) {
   const toast = useToast();
-  const { data, refetch } = useFetch<DeletedPluginBatch[]>(async () => {
+  const { data, error, refetch } = useFetch<Plugin[]>(async () => {
     // The list route pages (10 by default), and a batch can span pages: read them all, so a batch shows every
     // version it will restore or purge. Bounded so a huge bin cannot loop forever.
     const rows: Plugin[] = [];
@@ -56,11 +63,19 @@ export function DeletedPluginBatches({ onChanged }: { onChanged?: () => void }) 
       rows.push(...got);
       if (got.length < DELETED_PAGE_SIZE) break;
     }
-    return groupDeletedBatches(rows);
+    return rows;
   }, []);
-  const batches = data ?? [];
+  const batches = useMemo(() => groupDeletedBatches(data ?? []), [data]);
+  const writable = (b: DeletedPluginBatch) => (data ?? []).some((r) => r.name === b.name && r.deleteBatchId === b.batchId && canWriteRow(r));
   const [pending, setPending] = useState<{ kind: 'restore' | 'purge'; batch: DeletedPluginBatch } | null>(null);
 
+  if (!data && error) {
+    return (
+      <div className="mb-4">
+        <RetryError message={formatError(error, 'Failed to load deleted plugins')} onRetry={refetch} />
+      </div>
+    );
+  }
   if (batches.length === 0) return null;
 
   const execute = async (stepUpToken: string) => {
@@ -100,14 +115,16 @@ export function DeletedPluginBatches({ onChanged }: { onChanged?: () => void }) 
                 {b.deletedAt && <> · deleted <RelativeTime value={b.deletedAt} /></>}
               </span>
             </div>
-            <div className="flex gap-1">
-              <Button variant="ghost" size="xs" className="gap-1 text-brand" onClick={() => setPending({ kind: 'restore', batch: b })}>
-                <RotateCcw className="w-3.5 h-3.5" aria-hidden /> Restore plugin
-              </Button>
-              <Button variant="ghost" size="xs" className="gap-1 text-danger" onClick={() => setPending({ kind: 'purge', batch: b })}>
-                <Trash2 className="w-3.5 h-3.5" aria-hidden /> Purge plugin
-              </Button>
-            </div>
+            {writable(b) && (
+              <div className="flex gap-1">
+                <Button variant="ghost" size="xs" className="gap-1 text-brand" onClick={() => setPending({ kind: 'restore', batch: b })}>
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden /> Restore plugin
+                </Button>
+                <Button variant="ghost" size="xs" className="gap-1 text-danger" onClick={() => setPending({ kind: 'purge', batch: b })}>
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden /> Purge plugin
+                </Button>
+              </div>
+            )}
           </li>
         ))}
       </ul>

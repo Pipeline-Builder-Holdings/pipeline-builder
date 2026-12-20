@@ -59,6 +59,7 @@ export function RequestListingUpdateDialog({ listing, onClose, onSubmitted }: {
       maxWidth="max-w-4xl"
       tall
       dirty={dirty}
+      busy={busy}
       footer={(requestClose) => (
         <ModalFooter
           onCancel={requestClose}

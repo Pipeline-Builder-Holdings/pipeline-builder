@@ -54,14 +54,8 @@ import type {
   ReportShareLink,
 } from '../../../database/schema/reporting-stakeholder.js';
 import { runWithTenantContext, withTenantTx } from '../../../database/tenancy.js';
-import { softDeleteRetentionMs } from '../../crud-service.js';
+import { softDeleteRetentionMs, updatedAtMatches } from '../../crud-service.js';
 
-/** How long a freshly minted share link lives when the caller names no window. */
-
-/**
- * What an unsubscribe click did. `recipient` is returned to the ROUTE (for its
- * audit row), never to the clicker, who is told "unsubscribed" either way.
- */
 /** What an org's stakeholder reports hold in storage — see {@link StakeholderReportStore.storageUsage}. */
 export interface StakeholderStorageUsage {
   /** Live (not soft-deleted) report definitions. */
@@ -76,6 +70,10 @@ export interface StakeholderStorageUsage {
   oldestRunAt: string | null;
 }
 
+/**
+ * What an unsubscribe click did. `recipient` is returned to the ROUTE (for its
+ * audit row), never to the clicker, who is told "unsubscribed" either way.
+ */
 export interface UnsubscribeResult {
   matched: boolean;
   recipient?: { id: string; orgId: string; email: string };
@@ -180,13 +178,21 @@ function purgeStamp(now: Date): { purgeAfter?: Date } {
   return ms > 0 ? { purgeAfter: new Date(now.getTime() + ms) } : {};
 }
 
+/** A soft-deletable stakeholder-report table. */
+type PurgeableTable = typeof schema.reportRun | typeof schema.reportDefinition | typeof schema.reportRecipient;
+
 /**
- * A definition's `updated_at` equals `expected` at MILLISECOND precision. Postgres
- * keeps microseconds; a client's copy of the timestamp (JSON, a JS Date) keeps
- * milliseconds, so an exact compare would never match. As CrudService's check.
+ * The ids of `table`'s expired tombstones, LOCKED: re-adding a recipient revives
+ * its tombstone, and without the lock a revival landing between this read and
+ * the delete (which matches on id alone) was hard-deleted. A row somebody else
+ * holds is skipped and retried on the next sweep.
  */
-function updatedAtMatches(expected: Date): SQL {
-  return sql`date_trunc('milliseconds', ${schema.reportDefinition.updatedAt}) = ${expected.toISOString()}::timestamptz`;
+async function dueForPurge(tx: Parameters<Parameters<typeof withTenantTx>[0]>[0], table: PurgeableTable, now: Date, limit: number): Promise<string[]> {
+  const due = await tx.select({ id: table.id }).from(table)
+    .where(and(sql`${table.deletedAt} IS NOT NULL`, lte(table.purgeAfter, now)))
+    .limit(limit)
+    .for('update', { skipLocked: true });
+  return (due as Array<{ id: string }>).map((r) => r.id);
 }
 
 /** The pause reasons that are about the OWNER, and so are lifted by handing the definition to another one. */
@@ -279,7 +285,7 @@ export class StakeholderReportStore {
     );
     const rows = await withTenantTx(async (tx) => {
       const written = await tx.update(schema.reportDefinition).set(set)
-        .where(expected ? and(target, updatedAtMatches(expected)) : target)
+        .where(expected ? and(target, updatedAtMatches(schema.reportDefinition.updatedAt, expected)) : target)
         .returning();
       if (written.length === 0 && expected) {
         const [current] = await tx.select({ updatedAt: schema.reportDefinition.updatedAt })
@@ -1372,10 +1378,7 @@ export class StakeholderReportStore {
 
   private async purgeRuns(now: Date, limit = 500): Promise<number> {
     return withTenantTx(async (tx) => {
-      const due = await tx.select({ id: schema.reportRun.id }).from(schema.reportRun)
-        .where(and(sql`${schema.reportRun.deletedAt} IS NOT NULL`, lte(schema.reportRun.purgeAfter, now)))
-        .limit(limit);
-      const ids = (due as Array<{ id: string }>).map((r) => r.id);
+      const ids = await dueForPurge(tx, schema.reportRun, now, limit);
       if (ids.length === 0) return 0;
       await tx.delete(schema.reportShareLink).where(inArray(schema.reportShareLink.runId, ids));
       const gone = await tx.delete(schema.reportRun).where(inArray(schema.reportRun.id, ids))
@@ -1386,13 +1389,7 @@ export class StakeholderReportStore {
 
   private async purgeDefinitions(now: Date, limit = 500): Promise<number> {
     return withTenantTx(async (tx) => {
-      const due = await tx.select({ id: schema.reportDefinition.id }).from(schema.reportDefinition)
-        .where(and(
-          sql`${schema.reportDefinition.deletedAt} IS NOT NULL`,
-          lte(schema.reportDefinition.purgeAfter, now),
-        ))
-        .limit(limit);
-      const ids = (due as Array<{ id: string }>).map((r) => r.id);
+      const ids = await dueForPurge(tx, schema.reportDefinition, now, limit);
       if (ids.length === 0) return 0;
       // The definition's runs (and their links) go with it, tombstoned or not:
       // a snapshot whose definition is gone can never be listed again.
@@ -1411,13 +1408,7 @@ export class StakeholderReportStore {
 
   private async purgeRecipients(now: Date, limit = 500): Promise<number> {
     return withTenantTx(async (tx) => {
-      const due = await tx.select({ id: schema.reportRecipient.id }).from(schema.reportRecipient)
-        .where(and(
-          sql`${schema.reportRecipient.deletedAt} IS NOT NULL`,
-          lte(schema.reportRecipient.purgeAfter, now),
-        ))
-        .limit(limit);
-      const ids = (due as Array<{ id: string }>).map((r) => r.id);
+      const ids = await dueForPurge(tx, schema.reportRecipient, now, limit);
       if (ids.length === 0) return 0;
       const gone = await tx.delete(schema.reportRecipient).where(inArray(schema.reportRecipient.id, ids))
         .returning({ id: schema.reportRecipient.id });

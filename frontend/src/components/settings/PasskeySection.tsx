@@ -209,15 +209,26 @@ export function PasskeySection({ readOnly }: { readOnly: boolean }) {
     }
   };
 
+  const removed = () => {
+    toast.success('Passkey removed');
+    void reloadAll();
+  };
+  const removeM = useMutation({
+    fn: async (passkey: Passkey, stepUpToken: string) => {
+      const res = await api.deletePasskey(passkey.id, stepUpToken);
+      if (!res.success) throw new Error(res.message || 'Failed to remove the passkey');
+    },
+    // Includes the server's LAST_SIGN_IN_METHOD explanation, shown verbatim.
+    errorFallback: 'Failed to remove the passkey',
+    toast: { error: true },
+    onSuccess: removed,
+    // Refused again and replayed by the global dialog: it is gone all the same.
+    onStepUpResumed: removed,
+  });
   const executeRemove = async (passkey: Passkey, stepUpToken: string) => {
     setRemoving(passkey.id);
     try {
-      const res = await api.deletePasskey(passkey.id, stepUpToken);
-      if (res.success) { toast.success('Passkey removed'); void reloadAll(); }
-      else {toast.error(res.message || 'Failed to remove the passkey');}
-    } catch (err) {
-      // Includes the server's LAST_SIGN_IN_METHOD explanation, shown verbatim.
-      toast.error(formatError(err, 'Failed to remove the passkey'));
+      await removeM.run(passkey, stepUpToken);
     } finally {
       setRemoving(null);
       setPendingRemove(null);

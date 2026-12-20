@@ -175,7 +175,7 @@ export function ReportRecipients({ recipients, policy, canAuthor, canApprove = f
                     </Button>
                   )}
                   {canAuthor && (
-                    <Button size="xs" variant="danger" onClick={() => remove(r.id)} readOnly={readOnly}>
+                    <Button size="xs" variant="danger" onClick={() => remove(r.id)} disabled={form.loading} readOnly={readOnly}>
                       <Trash2 className="w-3 h-3" aria-hidden="true" />
                       <span className="sr-only">Remove {r.email}</span>
                     </Button>

@@ -438,3 +438,13 @@ export function listPage(res: unknown, key: string): { rows: Record<string, unkn
   const rec = asRecord(body);
   return { rows: asArray(rec[key]).map(asRecord), hasMore: asRecord(rec.pagination).hasMore === true };
 }
+
+/**
+ * An entity's `updatedAt` as the ISO string the update routes compare (at
+ * millisecond precision): the optimistic-concurrency token of an edit's base
+ * read. Null when the read carried no usable timestamp.
+ */
+export function isoTimestampOf(value: unknown): string | null {
+  const d = typeof value === 'string' ? new Date(value) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toISOString() : null;
+}

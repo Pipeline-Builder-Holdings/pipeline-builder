@@ -192,6 +192,66 @@ describe('resolveCommitInfo — GitHub', () => {
       .toEqual({ grew: true, githubCalls: 1 });
   });
 
+  it('keeps resolving other repositories after a 403 that is not a rate limit', async () => {
+    // A token without access to one repository answers 403 with quota left. Only
+    // that repository is unreadable: treating it as a rate limit stopped every
+    // repository's resolution for the whole cooldown.
+    routeFetch([
+      [/token\/exchange/, { body: { data: { accessToken: 'tok', expiresIn: 300 } } }],
+      [/last-deploy-commit/, { body: { data: {} } }],
+      [/repos\/acme\/private/, { ok: false, status: 403, headers: { 'x-ratelimit-remaining': '4999' }, body: { message: 'Resource not accessible by personal access token' } }],
+      [/repos\/acme\/app/, { body: commit('2026-11-07T10:00:00Z') }],
+    ]);
+    await expect(resolveCommitInfo('p1', 'org-1', 'us-east-1', { ...GH, repo: 'private' })).resolves.toEqual({});
+    await expect(resolveCommitInfo('p2', 'org-1', 'us-east-1', GH))
+      .resolves.toEqual({ commitTimestamp: '2026-11-07T10:00:00.000Z', commitCount: 1 });
+  });
+
+  it.each([
+    ['a Retry-After header', { headers: { 'retry-after': '60' } }],
+    ['a secondary-limit message', { body: { message: 'You have exceeded a secondary rate limit.' } }],
+  ])('reads a 403 with %s as a rate limit', async (_what, refusal) => {
+    const spy = routeFetch([
+      [/token\/exchange/, { body: { data: { accessToken: 'tok', expiresIn: 300 } } }],
+      [/last-deploy-commit/, { body: { data: {} } }],
+      [/api\.github\.com/, { ok: false, status: 403, ...refusal }],
+    ]);
+    await resolveCommitInfo('p1', 'org-1', 'us-east-1', GH);
+    await resolveCommitInfo('p2', 'org-1', 'us-east-1', { ...GH, sha: 'othersha' });
+    expect(spy.mock.calls.filter((c) => String(c[0]).includes('api.github.com'))).toHaveLength(1);
+  });
+
+  it('a GitHub rate limit does not stop Bitbucket resolution', async () => {
+    routeFetch([
+      [/token\/exchange/, { body: { data: { accessToken: 'tok', expiresIn: 300 } } }],
+      [/last-deploy-commit/, { body: { data: {} } }],
+      [/api\.github\.com/, { ok: false, status: 429 }],
+      [/api\.bitbucket\.org/, { body: { date: '2026-11-07T10:00:00Z' } }],
+    ]);
+    await resolveCommitInfo('p1', 'org-1', 'us-east-1', GH);
+    await expect(resolveCommitInfo('p2', 'org-1', 'us-east-1', { ...GH, provider: 'bitbucket' }))
+      .resolves.toEqual({ commitTimestamp: '2026-11-07T10:00:00.000Z', commitCount: 1 });
+  });
+
+  it('does not keep a single-commit answer made while the last-deploy lookup was failing', async () => {
+    // The Source event hit a reporting blip and resolved one commit. Caching that
+    // gave the deploy of the same sha a lead time measured from the newest commit.
+    const exchange: [RegExp, object] = [/token\/exchange/, { body: { data: { accessToken: 'tok', expiresIn: 300 } } }];
+    routeFetch([
+      exchange,
+      [/last-deploy-commit/, { ok: false, status: 503 }],
+      [/commits\/headsha/, { body: commit('2026-11-07T10:00:00Z') }],
+    ]);
+    await expect(resolveCommitInfo('p1', 'org-1', 'us-east-1', GH)).resolves.toEqual(expect.objectContaining({ commitCount: 1 }));
+    routeFetch([
+      exchange,
+      [/last-deploy-commit/, { body: { data: { commitSha: 'prevsha' } } }],
+      [/compare\/prevsha\.\.\.headsha/, { body: { commits: [commit('2026-11-05T08:00:00Z'), commit('2026-11-07T10:00:00Z')] } }],
+    ]);
+    await expect(resolveCommitInfo('p1', 'org-1', 'us-east-1', GH))
+      .resolves.toEqual({ commitTimestamp: '2026-11-05T08:00:00.000Z', commitCount: 2 });
+  });
+
   it('caches a resolved result per pipeline+sha', async () => {
     routeFetch([
       [/token\/exchange/, { body: { data: { accessToken: 'tok', expiresIn: 300 } } }],

@@ -522,7 +522,42 @@ describe('install change requests', () => {
   });
 });
 
+describe('InstallPolicyDialog without its version list', () => {
+  const openPolicy = async (pinnedVersion: string | null) => {
+    api.getListingInstallState.mockRejectedValue(new Error('down'));
+    render(<InstallControls entry={catalogEntry({ install: installView({ pinnedVersion }) })} canInstall onChanged={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Change policy' }));
+    return screen.findByText(/Couldn't load the version list/);
+  };
+
+  it('does not promise the latest version when the pinned one is what is saved', async () => {
+    expect(await openPolicy('1.1.0')).not.toHaveTextContent(/latest stable version will be used/);
+    expect(screen.getByLabelText('Baseline version')).toHaveValue('1.1.0');
+  });
+
+  it('says the latest stable version will be used when none is chosen', async () => {
+    expect(await openPolicy(null)).toHaveTextContent(/latest stable version will be used/);
+  });
+});
+
 describe('ApprovalsTab reason dialogs — footer Cancel goes through the discard guard', () => {
+  it('Deny: the dialog cannot be closed or sent twice while the denial is on its way', async () => {
+    api.listPluginInstalls.mockReturnValue(ok({ installs: [installView({ status: 'pending_approval' })], policy: POLICY }));
+    api.denyPluginInstall.mockReturnValue(new Promise(() => {}));
+    render(<ApprovalsTab />);
+    fireEvent.click(within(await screen.findByTestId('approval-row')).getByRole('button', { name: /^Deny/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'unvetted' } });
+    const deny = within(dialog).getByRole('button', { name: 'Deny' });
+    fireEvent.click(deny);
+    fireEvent.click(deny);
+    await waitFor(() => expect(api.denyPluginInstall).toHaveBeenCalledTimes(1));
+    expect(within(dialog).getByRole('button', { name: 'Close dialog' })).toBeDisabled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByText('Discard changes?')).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
   it('Deny: Cancel untouched closes; Cancel with a typed reason asks first', async () => {
     api.listPluginInstalls.mockReturnValue(ok({ installs: [installView({ status: 'pending_approval' })], policy: POLICY }));
     api.listInstallChangeRequests.mockReturnValue(ok({ changeRequests: [] }));

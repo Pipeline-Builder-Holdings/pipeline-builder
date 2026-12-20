@@ -267,20 +267,28 @@ function makeClient(host: string, port: number, authHeader: string, onBehalf?: O
 /** A peer's address. */
 interface Endpoint { host: string; port: number }
 
+/** The peers the typed `server.services` config carries, as `<peer>Host` / `<peer>Port`. */
+type ConfiguredPeer = 'pipeline' | 'plugin' | 'platform' | 'compliance' | 'reporting' | 'quota' | 'billing';
+
+function configuredPeer(peer: ConfiguredPeer): Endpoint {
+  const { services } = Config.get('server');
+  return { host: services[`${peer}Host`], port: services[`${peer}Port`] };
+}
+
 /**
  * Where each peer is reached: the typed `server.services` config, or, for
  * ops-center (which that config does not carry), api-core's `serviceEndpoint`.
  * Read per client, so a test's config is honoured.
  */
 const PEERS = {
-  pipeline: () => { const s = Config.get('server').services; return { host: s.pipelineHost, port: s.pipelinePort }; },
-  plugin: () => { const s = Config.get('server').services; return { host: s.pluginHost, port: s.pluginPort }; },
-  platform: () => { const s = Config.get('server').services; return { host: s.platformHost, port: s.platformPort }; },
+  pipeline: () => configuredPeer('pipeline'),
+  plugin: () => configuredPeer('plugin'),
+  platform: () => configuredPeer('platform'),
   opsCenter: () => serviceEndpoint('ops-center'),
-  compliance: () => { const s = Config.get('server').services; return { host: s.complianceHost, port: s.compliancePort }; },
-  reporting: () => { const s = Config.get('server').services; return { host: s.reportingHost, port: s.reportingPort }; },
-  quota: () => { const s = Config.get('server').services; return { host: s.quotaHost, port: s.quotaPort }; },
-  billing: () => { const s = Config.get('server').services; return { host: s.billingHost, port: s.billingPort }; },
+  compliance: () => configuredPeer('compliance'),
+  reporting: () => configuredPeer('reporting'),
+  quota: () => configuredPeer('quota'),
+  billing: () => configuredPeer('billing'),
 } satisfies Record<string, () => Endpoint>;
 
 type PeerClientFactory = (authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal) => ServiceClient;

@@ -49,6 +49,9 @@ export function useCombobox(onChange: (value: string) => void) {
     <T,>(e: React.KeyboardEvent, options: readonly T[], onSelect: (option: T) => void) => {
       const optionCount = options.length;
       if (e.key === 'Escape') {
+        // An open list takes the key: a dialog around it listens on the
+        // document, and would close over a press meant for the suggestions.
+        if (open) e.stopPropagation();
         setOpen(false);
         setActiveIndex(-1);
         inputRef.current?.blur();

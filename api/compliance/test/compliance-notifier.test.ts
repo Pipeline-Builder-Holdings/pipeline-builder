@@ -173,6 +173,15 @@ describe('notifyComplianceBlock', () => {
     expect(body.content).toContain('r-b');
   });
 
+  it('delivers a notice for very many violations, saying how many it left out', async () => {
+    await notifyComplianceBlock('org-1', 'pipeline', 'pl', Array.from({ length: 200 }, (_, i) =>
+      makeViolation({ ruleName: `rule-${i}`, message: 'x'.repeat(100) })));
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    const [, body] = mockPost.mock.calls[0];
+    expect(body.content.length).toBeLessThanOrEqual(10_000);
+    expect(body.content).toMatch(/…and \d+ more\.$/);
+  });
+
   it('records an in-app delivery in the audit log', async () => {
     await notifyComplianceBlock('org-1', 'plugin', 'p', [makeViolation()]);
     expect(mockRecordLog).toHaveBeenCalledWith(expect.objectContaining({

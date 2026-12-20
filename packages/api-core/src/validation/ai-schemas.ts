@@ -46,7 +46,7 @@ const AI_API_KEY_MAX = 1000;
  * selection (here, and api/ask-agent's `AskBodySchema`), with
  * {@link refineAIProviderRegion}.
  */
-export const AIProviderRegionShape = {
+const AIProviderRegionShape = {
   providerRegion: z.string().regex(AWS_REGION_PATTERN, 'providerRegion must be an AWS region').optional(),
 };
 
@@ -61,7 +61,7 @@ export const AIProviderRegionShape = {
  *  - `model` and `apiKey` are refused without `provider` (ai-core's resolver
  *    keeps the same check as defense in depth).
  */
-export function refineAIProviderRegion(
+function refineAIProviderRegion(
   body: { provider?: string; model?: string; apiKey?: string; providerRegion?: string },
   ctx: z.RefinementCtx,
 ): void {
@@ -263,7 +263,7 @@ const RepositoryTargetShape = {
 };
 
 /** How the repository is read: anonymously (absent), with `repoToken`, with the stored token, through a connection, or not at all. */
-export const REPOSITORY_READ_MODES = ['stored_token', 'connection', 'skip'] as const;
+const REPOSITORY_READ_MODES = ['stored_token', 'connection', 'skip'] as const;
 export type RepositoryReadMode = (typeof REPOSITORY_READ_MODES)[number];
 
 /**
@@ -279,7 +279,7 @@ export type RepositoryReadMode = (typeof REPOSITORY_READ_MODES)[number];
  *  - `skip` — don't read it: generate from the URL alone.
  * Absent: anonymously, or with `repoToken` when one is sent.
  */
-export const RepositoryReadShape = {
+const RepositoryReadShape = {
   repoRead: z.enum(REPOSITORY_READ_MODES).optional(),
   runnerId: z.string().uuid('runnerId must be a runner id').optional(),
   region: z.string().regex(AWS_REGION_PATTERN, 'region must be an AWS region').optional(),
@@ -297,7 +297,7 @@ const GitUrlSchema = z.string()
   .refine((url) => gitUrlCredentialProblem(url) === null, GIT_URL_CREDENTIALS_MESSAGE);
 
 /** A pasted token IS the read mode: it can't ride along with another one. A read through a connection names it. */
-export function oneReadMode(body: { repoToken?: string; repoRead?: RepositoryReadMode; connectionArn?: string }, ctx: z.RefinementCtx): void {
+function oneReadMode(body: { repoToken?: string; repoRead?: RepositoryReadMode; connectionArn?: string }, ctx: z.RefinementCtx): void {
   if (body.repoToken && body.repoRead) {
     ctx.addIssue({ code: 'custom', path: ['repoRead'], message: 'Send either repoToken or repoRead, not both.' });
   }

@@ -66,14 +66,18 @@ function rateLimitPerMinute(): number {
   return config.rateLimits.publicDirectoryPerMin;
 }
 
-const token = z.string().trim().min(1).max(MAX_SEGMENT).regex(TOKEN_RE);
+/**
+ * A license / compute type filter: a token, or exactly `(none)` — the name the
+ * facets give the listings that declare none (pipeline-data's directory query).
+ */
+const facetToken = z.union([z.literal('(none)'), z.string().trim().min(1).max(MAX_SEGMENT).regex(TOKEN_RE)]);
 
 const SearchQuerySchema = z.object({
   q: z.string().max(1000).optional(),
   category: z.string().regex(/^[a-z]+$/).max(50).optional(),
   tier: z.enum(PUBLISHER_TIERS).optional(),
-  license: token.optional(),
-  computeType: token.optional(),
+  license: facetToken.optional(),
+  computeType: facetToken.optional(),
   needsSecrets: z.enum(['true', 'false']).optional(),
   minRating: z.coerce.number().int().min(1).max(5).optional(),
   sort: z.enum(DIRECTORY_SORTS).optional(),

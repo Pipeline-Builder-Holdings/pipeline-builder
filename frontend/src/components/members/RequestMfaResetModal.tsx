@@ -46,6 +46,11 @@ export function RequestMfaResetModal({
   const [confirming, setConfirming] = useState(false);
   const trimmed = reason.trim();
 
+  const requested = (res: Awaited<ReturnType<typeof api.requestMfaReset>>) => {
+    toast.success(res.message || 'Reset requested — another admin must approve it');
+    onRequested();
+    onClose();
+  };
   // `useMutation` locks synchronously: the step-up dialog closes before the call
   // settles, and a second click must not file the same reset again.
   const reset = useMutation({
@@ -55,11 +60,10 @@ export function RequestMfaResetModal({
       return res;
     },
     errorFallback: 'Could not request the reset',
-    onSuccess: (res) => {
-      toast.success(res.message || 'Reset requested — another admin must approve it');
-      onRequested();
-      onClose();
-    },
+    onSuccess: requested,
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the write: finish here as a direct one does.
+    onStepUpResumed: (replay) => requested(replay as Parameters<typeof requested>[0]),
     onError: (err) => { if (err instanceof MfaRequiredError) onClose(); },
   });
 

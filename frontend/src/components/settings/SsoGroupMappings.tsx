@@ -22,6 +22,7 @@ import { formatError } from '@/lib/constants';
 import type { IdpGroupMappingDto, IdpProtocol, IdpProvider, OrganizationRole } from '@/types';
 import { IDP_PROVIDER_GROUP_CLAIMS } from '@/components/sso/providers';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { RetryError } from '@/components/ui/RetryError';
 
 /**
  * IdP group → Role mapping editor (3a), on the org SSO settings page.
@@ -44,6 +45,8 @@ const NO_MAPPINGS: IdpGroupMappingDto[] = [];
  *  directory owns the group and would push it straight back. */
 const SCIM_MANAGED_NOTE = 'Managed by your identity provider through SCIM — rename or remove it there. You can still change the roles it grants.';
 const NO_ROLES: OrganizationRole[] = [];
+
+const LOAD_FAILED = 'Could not load the group mappings';
 
 export function SsoGroupMappings({
   orgId,
@@ -79,10 +82,9 @@ export function SsoGroupMappings({
   const { data: loaded, loading, error: loadError, refetch: load } = useFetch(async () => {
     if (!supportsGroups) return null;
     const [m, r] = await Promise.all([api.listIdpGroupMappings(orgId), api.getOrganizationRoles(orgId)]);
-    return {
-      mappings: m.success && m.data ? m.data.mappings : [],
-      roles: r.success && r.data ? r.data.roles : [],
-    };
+    if (!m.success || !m.data) throw new Error(m.message || LOAD_FAILED);
+    if (!r.success || !r.data) throw new Error(r.message || LOAD_FAILED);
+    return { mappings: m.data.mappings, roles: r.data.roles };
   }, [orgId, supportsGroups]);
   const mappings = loaded?.mappings ?? NO_MAPPINGS;
   const roles = loaded?.roles ?? NO_ROLES;
@@ -161,10 +163,13 @@ export function SsoGroupMappings({
       ) : (
         <>
           <ReadOnlyNotice show={readOnly} />
-          {(form.error || loadError) && <div className="mb-3"><ErrorAlert message={form.error ?? formatError(loadError)} /></div>}
+          {form.error && <div className="mb-3"><ErrorAlert message={form.error} /></div>}
 
           {loading ? (
             <InlineLoading className="text-sm text-fg-muted py-4">Loading group mappings…</InlineLoading>
+          ) : loadError ? (
+            // Never the empty editor: "no mappings yet" would be a claim nobody checked.
+            <RetryError message={formatError(loadError, LOAD_FAILED)} onRetry={load} />
           ) : (
             <>
               <div className="space-y-2 mb-4">

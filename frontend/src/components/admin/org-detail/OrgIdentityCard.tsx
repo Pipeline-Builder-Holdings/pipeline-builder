@@ -108,6 +108,10 @@ export function OrgIdentityCard({
     });
   };
 
+  const tierChanged = (tier: PlanTier) => {
+    toast.success(`Tier changed to ${getTierMeta(tier).label}`);
+    onChanged();
+  };
   // A `useMutation`: the picker stays locked until the change lands, so a
   // second pick cannot start a second step-up and re-tier the org twice.
   const tierChange = useMutation({
@@ -116,10 +120,10 @@ export function OrgIdentityCard({
     errorFallback: 'Failed to update tier',
     // The tier is a column in the org list.
     invalidates: ['organizations'],
-    onSuccess: (_res, tier) => {
-      toast.success(`Tier changed to ${getTierMeta(tier).label}`);
-      onChanged();
-    },
+    onSuccess: (_res, tier) => tierChanged(tier),
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the write: finish here as a direct one does.
+    onStepUpResumed: (_replay, tier) => tierChanged(tier),
   });
   const executeTierChange = async (stepUpToken: string) => {
     const tier = pendingTier;

@@ -12,12 +12,12 @@ import { Input } from '@/components/ui/Input';
 import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { SectionCard } from '@/components/ui/SectionCard';
-import { useToast } from '@/components/ui/Toast';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { OrgAuthenticatorPolicy } from '@/types';
 import { useResetOnChange } from '@/hooks/useResetOnChange';
+import { useStepUpSave } from './useStepUpSave';
 
 const AAGUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ZERO_AAGUID = '00000000-0000-0000-0000-000000000000';
@@ -48,21 +48,15 @@ const MAX_MATCHES = 8;
  * session opened with a second factor.
  */
 export function AuthenticatorPolicySettings({ orgId, readOnly }: { orgId: string; readOnly: boolean }) {
-  const toast = useToast();
   const [draft, setDraft] = useState<string[] | null>(null);
   const [search, setSearch] = useState('');
   const [rawAaguid, setRawAaguid] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [confirmingSave, setConfirmingSave] = useState(false);
   // The settings page stays mounted across an org switch, so a new `orgId`
-  // arrives in place: drop the previous org's draft, error and open
-  // confirmation at once — confirming that would save its draft to this org.
+  // arrives in place: the previous org's draft is not an edit of this one.
   useResetOnChange(orgId, () => {
     setDraft(null);
     setSearch('');
     setRawAaguid('');
-    setError(null);
-    setConfirmingSave(false);
   });
 
   const read = useFetch(
@@ -98,33 +92,26 @@ export function AuthenticatorPolicySettings({ orgId, readOnly }: { orgId: string
   const dirty = !!policy && (list.length !== own.length || list.some((a) => !own.includes(a)));
   const loosening = own.length > 0 && (list.length === 0 || list.some((a) => !own.includes(a)));
 
+  const saving = useStepUpSave({
+    orgId,
+    save: (stepUpToken) => api.updateAuthenticatorPolicy(orgId, { allowedAaguids: list }, stepUpToken),
+    // e.g. AUTHENTICATOR_POLICY_LOCKOUT — the list would leave the admin
+    // without an accepted factor in an org that enforces MFA.
+    errorFallback: 'Could not save the authenticator policy',
+    successMessage: 'Authenticator policy saved',
+    onSaved: () => { void read.refetch(); },
+  });
+
   const add = (aaguid: string) => {
     if (!list.includes(aaguid)) setDraft([...list, aaguid]);
   };
   const remove = (aaguid: string) => setDraft(list.filter((a) => a !== aaguid));
   const addRaw = () => {
     const v = normalizeAaguidInput(rawAaguid);
-    if (!v) { setError('That is not an authenticator AAGUID (8-4-4-4-12 hex, not all zeros)'); return; }
-    setError(null);
+    if (!v) { saving.setError('That is not an authenticator AAGUID (8-4-4-4-12 hex, not all zeros)'); return; }
+    saving.setError(null);
     add(v);
     setRawAaguid('');
-  };
-
-  const save = async (stepUpToken: string) => {
-    try {
-      const res = await api.updateAuthenticatorPolicy(orgId, { allowedAaguids: list }, stepUpToken);
-      if (res.success) {
-        toast.success(res.message || 'Authenticator policy saved');
-        void read.refetch();
-      }
-      setError(null);
-    } catch (e) {
-      // e.g. AUTHENTICATOR_POLICY_LOCKOUT — the list would leave the admin
-      // without an accepted factor in an org that enforces MFA.
-      setError(formatError(e, 'Could not save the authenticator policy'));
-    } finally {
-      setConfirmingSave(false);
-    }
   };
 
   const nonCompliant = policy?.compliance.nonCompliant ?? [];
@@ -135,7 +122,7 @@ export function AuthenticatorPolicySettings({ orgId, readOnly }: { orgId: string
       title="Approved authenticators"
       description="Limit the passkeys members may register — and that count as two-factor here — to specific security-key or authenticator models."
     >
-      {error && <div className="mb-3"><ErrorAlert message={error} /></div>}
+      {saving.error && <div className="mb-3"><ErrorAlert message={saving.error} /></div>}
 
       {read.error && !policy ? (
         <RetryError message={formatError(read.error, 'Could not load the authenticator policy')} onRetry={read.refetch} />
@@ -258,14 +245,14 @@ export function AuthenticatorPolicySettings({ orgId, readOnly }: { orgId: string
           )}
 
           <div className="flex justify-end">
-            <Button type="button" readOnly={readOnly} disabled={!dirty} onClick={() => setConfirmingSave(true)}>
+            <Button type="button" readOnly={readOnly} disabled={!dirty} loading={saving.pending} onClick={saving.request}>
               Save
             </Button>
           </div>
         </div>
       )}
 
-      {confirmingSave && (
+      {saving.confirming && (
         <StepUpModal
           title={list.length === 0 ? 'Accept any passkey?' : 'Save the approved authenticators?'}
           action={list.length === 0 ? 'Remove the authenticator allowlist' : `Allow ${list.length} authenticator model${list.length === 1 ? '' : 's'}`}
@@ -276,8 +263,8 @@ export function AuthenticatorPolicySettings({ orgId, readOnly }: { orgId: string
                 : 'New passkeys must be one of these models. Existing passkeys of other models stop counting as two-factor here.'}
             </p>
           )}
-          onConfirmed={save}
-          onClose={() => setConfirmingSave(false)}
+          onConfirmed={saving.confirm}
+          onClose={saving.cancel}
         />
       )}
     </SectionCard>

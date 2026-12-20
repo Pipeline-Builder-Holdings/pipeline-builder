@@ -14,6 +14,7 @@ import {
   errorMessage,
   actorId,
   recordAudit,
+  isDuplicateKeyError,
 } from '@pipeline-builder/api-core';
 import { incCounter, withRoute } from '@pipeline-builder/api-server';
 import { Router, type Request, type Response, type RequestHandler } from 'express';
@@ -44,10 +45,13 @@ import { Plan } from '../models/plan.js';
 import { Subscription } from '../models/subscription.js';
 import { claimWebhookEvent, markWebhookEventDone, releaseWebhookEvent, webhookEventStatus } from '../models/webhook-dedupe.js';
 
-const logger = createLogger('billing-marketplace');
-
+/** Lets a system admin call these routes for another org (`x-org-id`). Kept a literal in each
+ *  route file: api-core's org-header-override-allowlist test reviews its use per file. */
 const AUTH_OPTS = { allowOrgHeaderOverride: true } as const;
 
+const logger = createLogger('billing-marketplace');
+
+const REGISTRATION_GONE_MESSAGE = 'Registration link expired or already used — re-launch from AWS Marketplace';
 const LICENSE_BOUND_MESSAGE = 'This AWS Marketplace subscription is already linked to an organization';
 const ORG_SUBSCRIBED_MESSAGE = 'This organization already has an active subscription';
 
@@ -300,7 +304,7 @@ export function createMarketplaceRoutes(): Router {
       const live = { _id: registrationRef, expiresAt: { $gt: new Date() } };
       const pending = await MarketplacePendingRegistration.findOne(live);
       if (!pending) {
-        return sendError(res, 410, 'Registration link expired or already used — re-launch from AWS Marketplace', ErrorCode.NOT_FOUND);
+        return sendError(res, 410, REGISTRATION_GONE_MESSAGE, ErrorCode.NOT_FOUND);
       }
 
       // Guard: this AWS customer must not already be bound (e.g. a prior claim on
@@ -331,7 +335,7 @@ export function createMarketplaceRoutes(): Router {
       // the doc, the rest see null → 410.
       const consumed = await MarketplacePendingRegistration.findOneAndDelete(live);
       if (!consumed) {
-        return sendError(res, 410, 'Registration link expired or already used — re-launch from AWS Marketplace', ErrorCode.NOT_FOUND);
+        return sendError(res, 410, REGISTRATION_GONE_MESSAGE, ErrorCode.NOT_FOUND);
       }
 
       const now = new Date();
@@ -362,7 +366,7 @@ export function createMarketplaceRoutes(): Router {
         // license) loses on a unique index here, and the loser's ref must stay
         // claimable like any other refusal.
         await restorePendingRegistration(consumed);
-        if ((e as { code?: number })?.code === 11000) {
+        if (isDuplicateKeyError(e)) {
           const onLicense = Object.keys((e as { keyPattern?: Record<string, unknown> }).keyPattern ?? {})
             .includes('metadata.awsLicenseArn');
           return sendError(res, 409, onLicense ? LICENSE_BOUND_MESSAGE : ORG_SUBSCRIBED_MESSAGE, ErrorCode.CONFLICT);

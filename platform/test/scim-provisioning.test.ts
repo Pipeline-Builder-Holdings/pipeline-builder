@@ -654,6 +654,20 @@ describe('replaceUser (PUT)', () => {
     expect(out.revokedInvitations).toBeUndefined();
   });
 
+  // Entra sends `active` as the strings "True"/"False" on every verb.
+  it('reads a string "True" as active: it neither deactivates on PUT nor provisions inactive on POST', async () => {
+    const out = await scim.replaceUser(ctx(), ALICE, { userName: 'alice@acme.com', active: 'True' });
+    expect(out.action).toBe('update');
+    expect(out.resource.active).toBe(true);
+    const created = await scim.createUser(ctx(), { userName: 'zed@acme.com', active: 'True' });
+    expect(created.resource.active).toBe(true);
+  });
+
+  it('refuses an `active` it cannot read, rather than deactivating the member', async () => {
+    const err = await refusal(scim.replaceUser(ctx(), ALICE, { active: 'maybe' }));
+    expect(err.scimType).toBe('invalidValue');
+  });
+
   it('a PUT deactivation revokes the invitations the member left pending, in the same transaction', async () => {
     mockRevokeInvitations.mockResolvedValue([SENT_INVITE]);
     const out = await scim.replaceUser(ctx(), ALICE, { active: false });
@@ -775,6 +789,12 @@ describe('patchUser (PATCH)', () => {
     const cleared = await scim.patchUser(ctx(), ALICE, [{ op: 'remove', path: 'displayName' }]);
     expect(cleared.changed).toEqual(['displayName']);
     expect(cleared.resource.displayName).toBeUndefined();
+  });
+
+  it.each([[undefined], [null]])('a `replace` whose value is %s clears the attribute instead of storing that word', async (value) => {
+    await scim.patchUser(ctx(), ALICE, [{ op: 'replace', path: 'displayName', value: 'Alice N' }]);
+    const out = await scim.patchUser(ctx(), ALICE, [{ op: 'replace', path: 'displayName', value }]);
+    expect(out.resource.displayName).toBeUndefined();
   });
 
   it('refuses an `active` value that is not a boolean spelling, rather than reading it as false', async () => {

@@ -30,6 +30,7 @@ import { formatError } from '@/lib/constants';
 import { parseCatalogText } from '@/lib/plugin-catalog';
 import type { Plugin, Visibility } from '@/types';
 import { useUnmountedRef } from '@/hooks/useUnmountedRef';
+import { useIsDirty } from '@/hooks/useIsDirty';
 import { useMutation } from '@/hooks/useMutation';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
 import { useAuth } from '@/hooks/useAuth';
@@ -48,6 +49,8 @@ interface WizardPluginTabProps {
   /** Told when a create (its request, then its build) starts and stops running,
    *  so the parent keeps this tab — and the build's SSE subscription — mounted. */
   onBuildingChange?: (building: boolean) => void;
+  /** Told when the form starts and stops holding edits a close would lose. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 type Mode = 'create' | 'edit';
@@ -112,7 +115,7 @@ function envToText(env?: Record<string, string>): string {
  *    version, and Dockerfile aren't editable without a rebuild).
  * The no-AI, no-offline-ZIP path.
  */
-export default function WizardPluginTab({ canPublish, onCreated, onClose, onBuildingChange }: WizardPluginTabProps) {
+export default function WizardPluginTab({ canPublish, onCreated, onClose, onBuildingChange, onDirtyChange }: WizardPluginTabProps) {
   const [mode, setMode] = useState<Mode>('create');
   const { user } = useAuth();
 
@@ -145,8 +148,8 @@ export default function WizardPluginTab({ canPublish, onCreated, onClose, onBuil
   const [filter, setFilter] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [prefilling, setPrefilling] = useState(false);
-  /** The selected version's `updatedAt` as prefilled — sent as `expectedUpdatedAt`. */
-  const [loadedUpdatedAt, setLoadedUpdatedAt] = useState<string | undefined>(undefined);
+  /** The selected version as prefilled: null until its read lands, so its form and Save never show another's values. */
+  const [loaded, setLoaded] = useState<Plugin | null>(null);
   /** A 412: the version changed since it was prefilled (optimistic concurrency). */
   const [conflict, setConflict] = useState(false);
 
@@ -212,7 +215,7 @@ export default function WizardPluginTab({ canPublish, onCreated, onClose, onBuil
         isActive,
         isDefault,
         // The version this edit was based on: a concurrent edit is a 412, not an overwrite.
-        ...(loadedUpdatedAt ? { expectedUpdatedAt: loadedUpdatedAt } : {}),
+        ...(loaded?.updatedAt ? { expectedUpdatedAt: loaded.updatedAt } : {}),
       });
       if (!response.success) throw new Error(response.message || 'Failed to update plugin.');
       return response;
@@ -241,6 +244,16 @@ export default function WizardPluginTab({ canPublish, onCreated, onClose, onBuil
   const reportBuilding = useEffectEvent((building: boolean) => onBuildingChange?.(building));
   useEffect(() => { reportBuilding(createRunning); }, [createRunning]);
 
+  // Unsaved work: a create form away from its defaults, or an edit away from the loaded version.
+  const createEdited = useIsDirty({
+    name, description, version, pluginType, computeType, keywords, primaryOutputDirectory, installCommands, commands, envText, dockerfile, access, buildClass, buildSize,
+  });
+  const editEdited = !!loaded && (description !== (loaded.description ?? '') || keywords !== (loaded.keywords ?? []).join(', ')
+    || access !== loaded.visibility || isActive !== loaded.isActive || isDefault !== loaded.isDefault);
+  const dirty = !success && (mode === 'create' ? createEdited : editEdited);
+  const reportDirty = useEffectEvent((value: boolean) => onDirtyChange?.(value));
+  useEffect(() => { reportDirty(dirty); }, [dirty]);
+
   const unmountedRef = useUnmountedRef();
   // Monotonic token so a slower earlier selectPlugin() response can't prefill
   // the form after a newer selection (or a mode switch) has moved on.
@@ -255,7 +268,7 @@ export default function WizardPluginTab({ canPublish, onCreated, onClose, onBuil
     setKeywords(''); setPrimaryOutputDirectory(''); setInstallCommands('');
     setCommands(''); setEnvText(''); setDockerfile(DEFAULT_DOCKERFILE);
     setAccess('org'); setTimeoutVal(''); setFailureBehavior('fail');
-    setIsActive(true); setIsDefault(false); setSelectedId('');
+    setIsActive(true); setIsDefault(false); setSelectedId(''); setLoaded(null);
   }, []);
 
   // Load the plugin list the first time Edit mode is opened.
@@ -299,7 +312,8 @@ export default function WizardPluginTab({ canPublish, onCreated, onClose, onBuil
     setError(null);
     setConflict(false);
     setSuccess(null);
-    setLoadedUpdatedAt(undefined);
+    setLoaded(null);
+    autoClose.cancel();
     if (!id) return;
     setPrefilling(true);
     try {
@@ -324,7 +338,7 @@ export default function WizardPluginTab({ canPublish, onCreated, onClose, onBuil
       setFailureBehavior(p.failureBehavior ?? 'fail');
       setIsActive(p.isActive);
       setIsDefault(p.isDefault);
-      setLoadedUpdatedAt(p.updatedAt || undefined);
+      setLoaded(p);
     } catch (err) {
       if (!unmountedRef.current && selectGenRef.current === gen) setError(formatError(err, 'Failed to load the selected plugin'));
     } finally {
@@ -449,7 +463,7 @@ export default function WizardPluginTab({ canPublish, onCreated, onClose, onBuil
       )}
 
       {/* The spec form is shown for Create always, and for Edit once a plugin is selected. */}
-      {(!editing || selectedId) && (
+      {(!editing || loaded) && (
         <>
           {editing && (
             <InfoAlert message="Commands, environment, secrets and compute are the plugin's execution contract. They change only by uploading a new version." />
@@ -555,11 +569,11 @@ export default function WizardPluginTab({ canPublish, onCreated, onClose, onBuil
             </FormField>
 
             {editing ? (
-              <Button onClick={handleSave} disabled={isWorking || !selectedId}>
+              <Button onClick={handleSave} disabled={isWorking || !loaded || !!success}>
                 {saving ? <><LoadingSpinner size="sm" className="mr-2" label={null} />Saving…</> : <><Save className="w-4 h-4 mr-2" />Save changes</>}
               </Button>
             ) : (
-              <Button onClick={handleCreate} disabled={isWorking || buildCreditsBlocked(creditQuota?.summary)}>
+              <Button onClick={handleCreate} disabled={isWorking || !!success || buildCreditsBlocked(creditQuota?.summary)}>
                 {saving ? <><LoadingSpinner size="sm" className="mr-2" label={null} />Queueing build…</> : <><Rocket className="w-4 h-4 mr-2" />Create plugin</>}
               </Button>
             )}

@@ -181,7 +181,7 @@ export function BulkDeleteConfirm({ repo, refs, onClose, onProgress, onDone }: B
     : null;
 
   return (
-    <Modal title={`Delete ${refs.length} tag${refs.length === 1 ? '' : 's'}`} onClose={onClose} maxWidth="max-w-lg">
+    <Modal title={`Delete ${refs.length} tag${refs.length === 1 ? '' : 's'}`} onClose={onClose} maxWidth="max-w-lg" busy={submitting}>
       <div className="space-y-3">
         <div className="text-sm text-fg-muted">
           You are about to delete <strong>{refs.length}</strong> tag{refs.length === 1 ? '' : 's'} from <span className="font-mono">{repo}</span>.

@@ -703,6 +703,29 @@ describe('queue-status route', () => {
       );
     });
 
+    it('REGRESSION: a purge drops the memoized triage, so the next GET /triage no longer counts the purged builds', async () => {
+      const user = { role: 'owner', sub: 'admin-1', isSuperAdmin: true, organizationId: '000000000000000000000001', aal: 2, principalType: 'user', token_use: 'access' };
+      const request = (over: object) => ({ headers: { 'x-org-id': '000000000000000000000001', 'x-step-up-token': 'tok' }, user, query: {}, params: {}, ...over }) as any;
+      const router = createQueueStatusRoutes(mockQuotaService);
+      const run = async (method: 'get' | 'delete', path: string) => {
+        const json = jest.fn<AnyFn>();
+        const res = { status: jest.fn<AnyFn>().mockReturnValue({ json }), json } as any;
+        const stack = (router.stack as any[]).find((l) => l.route?.path === path && l.route.methods[method]).route.stack;
+        await stack[stack.length - 1].handle(request({ method: method.toUpperCase(), originalUrl: `/plugins/queue${path}` }), res);
+        return (json.mock.calls[0] as any[])[0].data;
+      };
+      (isSystemAdmin as jest.Mock<AnyFn>).mockReturnValue(true);
+      (isSystemOrgRequest as jest.Mock<AnyFn>).mockReturnValue(true);
+      mockPurgeDlq.mockResolvedValue({ count: 1, jobs: [] });
+      mockGetJobs.mockResolvedValue([]);
+      mockDlqGetJobs.mockResolvedValue([{ id: '1', timestamp: 1, data: { orgId: 'org-a', pluginRecord: { name: 'p' }, lastError: 'boom' } }]);
+      expect((await run('get', '/triage')).totalFailed).toBeGreaterThan(0);
+
+      mockDlqGetJobs.mockResolvedValue([]);
+      await run('delete', '/dlq');
+      expect((await run('get', '/triage')).totalFailed).toBe(0);
+    });
+
     it('an operator WITHOUT a step-up token is refused 401 STEP_UP_REQUIRED and does NOT purge or emit', async () => {
       const req = { headers: { 'x-org-id': '000000000000000000000001' }, method: 'DELETE', originalUrl: '/plugins/queue/dlq', user: { role: 'owner', sub: 'admin-1', isSuperAdmin: true, organizationId: '000000000000000000000001', aal: 2, principalType: 'user', token_use: 'access' } } as any;
       const json = jest.fn<AnyFn>();

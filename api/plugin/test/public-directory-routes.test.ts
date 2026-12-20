@@ -140,6 +140,11 @@ describe('GET /public/plugins', () => {
     expect(((await res.json()) as any).data).toEqual(EMPTY);
   });
 
+  it('REGRESSION: accepts the "(none)" facet for license and computeType, exactly as the facets name it', async () => {
+    expect((await fetch(`${base}/plugins?license=(none)&computeType=${encodeURIComponent('(none)')}`)).status).toBe(200);
+    expect(mockSearch).toHaveBeenCalledWith(expect.objectContaining({ license: '(none)', computeType: '(none)' }));
+  });
+
   it('takes the first value of a repeated parameter', async () => {
     await fetch(`${base}/plugins?tier=community&tier=official`);
     expect(mockSearch).toHaveBeenCalledWith(expect.objectContaining({ tier: 'community' }));
@@ -147,6 +152,7 @@ describe('GET /public/plugins', () => {
 
   it.each([
     'tier=superadmin', 'sort=random', 'minRating=9', 'category=Sec;DROP', 'cursor=<script>', 'license=%00',
+    'license=(MIT)', 'computeType=(none)x', 'q=x&license=((none))',
   ])('refuses %s with 400 and never queries', async (qs) => {
     expect((await fetch(`${base}/plugins?${qs}`)).status).toBe(400);
     expect(mockSearch).not.toHaveBeenCalled();

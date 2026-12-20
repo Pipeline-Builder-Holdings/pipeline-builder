@@ -17,7 +17,7 @@ import type { PipelineCheckFinding } from '@pipeline-builder/api-core/pipeline-n
 import type { PipelineValidationReport } from '@/types/pipeline-validation';
 
 /** The slot finding the review shows next to the Project field. */
-export type SlotStatus =
+type SlotStatus =
   | { kind: 'taken'; pipelineId: string; pipelineName?: string }
   | { kind: 'deleted'; pipelineId?: string }
   | { kind: 'collision'; pipelineId?: string; existingProject?: string };

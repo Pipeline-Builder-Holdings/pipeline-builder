@@ -23,12 +23,14 @@ const cpMock = { ...realCp, execFileSync: trap('execFileSync'), execSync: trap('
 jest.unstable_mockModule('child_process', () => ({ ...cpMock, default: cpMock }));
 
 const {
-  planAccount, describePlan, setupAccountFlow, removeAccountFlow, prefixesFromPipelineNames, setupAccount, removeAccount, explainRunnerError, scanRegionStacks,
-  runnersUnavailableMessage, NO_ORG_KEY_MESSAGE, KEY_UNREADABLE_MESSAGE, classifyAccountRunners, prefixesOverlap, runnerStackInfo, SETUP_ACCOUNT_HELP,
+  setupAccountFlow, removeAccountFlow, setupAccount, removeAccount, explainRunnerError,
+  runnersUnavailableMessage, NO_ORG_KEY_MESSAGE, KEY_UNREADABLE_MESSAGE, classifyAccountRunners, prefixesOverlap, SETUP_ACCOUNT_HELP,
   RENEWABLE_LEAVES, RETAINED_RESOURCES,
 } = await import('../src/commands/setup-account.js');
-type AccountDeps = import('../src/commands/setup-account.js').AccountDeps;
-type RunnerStackInfo = import('../src/commands/setup-account.js').RunnerStackInfo;
+const { planAccount, describePlan, prefixesFromPipelineNames } = await import('../src/commands/setup-account-plan.js');
+const { runnerStackInfo, scanRegionStacks } = await import('../src/commands/setup-account-deps.js');
+type AccountDeps = import('../src/commands/setup-account-deps.js').AccountDeps;
+type RunnerStackInfo = import('../src/commands/setup-account-deps.js').RunnerStackInfo;
 
 const ENDPOINT = 'https://abc123.lambda-url.us-east-1.on.aws/';
 const SHA = 'a'.repeat(64);
@@ -295,6 +297,15 @@ describe('setup-account: a new connector', () => {
     expect(r.action).toBe('created');
   });
 
+  it('a stack left in REVIEW_IN_PROGRESS (its first change set was never executed) has no resources: created, its policy set after', async () => {
+    const own = [{ id: 'run-1', label: '111111111111 · us-east-1', status: 'pending' }];
+    const name = 'pipeline-builder-runner-run-1';
+    const { deps, calls } = fakeDeps({ own, stacks: [stack('run-1')], stackStatus: { [name]: 'REVIEW_IN_PROGRESS' } });
+    await setupAccountFlow(basePlan({ yes: true }), deps);
+    const steps = calls.filter((c) => c === 'setStackPolicy' || c === 'deployStack');
+    expect(steps).toEqual(['deployStack', 'setStackPolicy']);
+  });
+
   it('refuses reporting without the reporting-ingest credential, before anything is created', async () => {
     const f = fakeDeps({ secrets: [] });
     await expect(setupAccountFlow(basePlan(), f.deps)).rejects.toThrow(/store-token --scope reporting:ingest --region us-east-1/);
@@ -353,6 +364,16 @@ describe('setup-account: reporting in the other regions', () => {
     expect(fwd.template.Resources.ForwardRule.Properties.EventPattern.detail).toEqual({ pipeline: [{ prefix: 'acme-' }] });
     expect(f.detail.deleteStack).toEqual([{ name: 'pipeline-builder-forwarder-run-1', region: 'ap-south-1' }]);
     expect(r.reporting).toEqual({ enabled: true, forwarders: ['eu-west-2'], removedForwarders: ['ap-south-1'] });
+  });
+
+  it('gives a forwarder deploy no template bucket: the home region\'s bucket is not addressable from another region, and the template fits inline', async () => {
+    const { deps, detail } = fakeDeps();
+    await setupAccountFlow(basePlan({ regions: 'us-east-1,eu-west-2' }), deps);
+    const [home, forwarder] = detail.deployStack as Array<{ region: string; s3Bucket?: string; template: unknown }>;
+    expect(home).toMatchObject({ region: 'us-east-1', s3Bucket: 'cdk-hnb659fds-assets-111111111111-us-east-1' });
+    expect(forwarder!.region).toBe('eu-west-2');
+    expect(forwarder!.s3Bucket).toBeUndefined();
+    expect(Buffer.byteLength(JSON.stringify(forwarder!.template))).toBeLessThan(51_200);
   });
 
   it('--no-reporting removes every forwarder and uploads no events handler', async () => {
@@ -514,6 +535,23 @@ describe('remove-account', () => {
     const r = await removeAccountFlow(basePlan({ runner: false }), f.deps);
     expect(f.detail.deleteStack).toEqual([{ name: 'pipeline-builder-reporting-org-1', region: 'us-east-1' }]);
     expect(r.stackName).toBe('pipeline-builder-reporting-org-1');
+  });
+
+  it('with no stack here, revokes only the pending connector THIS account\'s interrupted install would have registered', async () => {
+    const own = [
+      { id: 'run-other', label: '222222222222 · us-east-1', status: 'pending' },
+      { id: 'run-mine', label: '111111111111 · us-east-1', status: 'pending' },
+    ];
+    const { deps } = fakeDeps({ own });
+    expect((await removeAccountFlow(basePlan(), deps)).runnerId).toBe('run-mine');
+  });
+
+  it('never takes a pending connector of another install without --account; --account names it', async () => {
+    const own = [{ id: 'run-other', label: '222222222222 · us-east-1', status: 'pending' }];
+    const { deps, calls } = fakeDeps({ own });
+    await expect(removeAccountFlow(basePlan(), deps)).rejects.toThrow(/"222222222222 · us-east-1".*--account/s);
+    expect(calls.some((c) => c.startsWith('DELETE'))).toBe(false);
+    expect((await removeAccountFlow(basePlan({ account: 'run-other' }), deps)).runnerId).toBe('run-other');
   });
 
   it('nothing of this organization here is an error', async () => {

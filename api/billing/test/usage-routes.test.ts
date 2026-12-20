@@ -64,6 +64,8 @@ jest.unstable_mockModule('../src/models/plan.js', () => ({
 const mockResolveRoot = jest.fn(async (orgId: string) => orgId);
 jest.unstable_mockModule('../src/helpers/root-org-guard.js', () => ({
   resolveAccountRootOrgId: (orgId: string) => mockResolveRoot(orgId),
+  // Read at import by helpers/route-guards.ts; no usage route is a write.
+  refuseTeamBilling: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 
 const { createUsageRoutes } = await import('../src/routes/usage.js');

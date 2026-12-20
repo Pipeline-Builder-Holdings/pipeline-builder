@@ -73,7 +73,7 @@ export interface RuleFieldSpec {
 }
 
 /** Every field a plugin rule can read. */
-export const PLUGIN_RULE_FIELDS = [
+const PLUGIN_RULE_FIELDS = [
   { path: 'name', type: 'string', description: 'Plugin name' },
   { path: 'description', type: 'string', description: 'Catalog description' },
   { path: 'keywords', type: 'array', description: 'Catalog keywords' },
@@ -106,7 +106,7 @@ export const PLUGIN_RULE_FIELDS = [
 ] as const satisfies readonly RuleFieldSpec[];
 
 /** Every field a pipeline rule can read. */
-export const PIPELINE_RULE_FIELDS = [
+const PIPELINE_RULE_FIELDS = [
   { path: 'project', type: 'string', description: 'Project segment of the stack name' },
   { path: 'organization', type: 'string', description: 'Organization segment of the stack name' },
   { path: 'pipelineName', type: 'string', description: 'Pipeline name' },

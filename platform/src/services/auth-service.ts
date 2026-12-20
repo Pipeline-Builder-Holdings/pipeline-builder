@@ -12,6 +12,7 @@ import { deleteAllSlots, deleteSlot } from './session/session-store.js';
 import { config } from '../config/index.js';
 import { accessTokenVersion } from '../helpers/access-version.js';
 import { isBootstrapSuperAdminEmail } from '../helpers/bootstrap-admin.js';
+import { freeUsername } from '../helpers/free-username.js';
 import { type OrgAuthority, resolveOrgAuthority } from '../helpers/org-authority.js';
 import { toOrgId } from '../helpers/org-id.js';
 import { publishSessionSlotRevocation, publishUserRevocation } from '../helpers/session-revocation.js';
@@ -573,24 +574,16 @@ class AuthService {
       return byEmail;
     }
 
-    const baseUsername = (userInfo.name || userInfo.email.split('@')[0])
-      .toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 30);
-    let username = baseUsername;
-    let suffix = 1;
     // The OAuth-created org's name is derived from `username`. SECURITY: reserve
     // the well-known `system` slug so a federated identity that normalizes to
     // 'system' can never auto-create/claim the privileged system org (which would
     // flag the user `isSuperAdmin`). Unless the email is operator-authorized
-    // (BOOTSTRAP_SUPERADMIN_EMAILS), treat 'system' as unavailable — the probe
-    // loop folds it to a namespaced `system<n>`, so the privileged branch below
-    // stays unreachable for self-serve callers.
-    const emailAuthorizedForSystemOrg = isBootstrapSuperAdminEmail(userInfo.email);
-    while (
-      await User.exists({ username })
-      || (username.toLowerCase() === SYSTEM_ORG_SLUG && !emailAuthorizedForSystemOrg)
-    ) {
-      username = `${baseUsername}${suffix++}`;
-    }
+    // (BOOTSTRAP_SUPERADMIN_EMAILS), treat 'system' as unavailable — it becomes a
+    // suffixed `system<n>`, so the privileged branch below stays unreachable for
+    // self-serve callers.
+    const username = await freeUsername([userInfo.name, userInfo.email.split('@')[0]], {
+      reserved: isBootstrapSuperAdminEmail(userInfo.email) ? undefined : SYSTEM_ORG_SLUG,
+    });
 
     // BUILT inside the transaction body, once per attempt: the body may be re-run
     // on a transient error, and re-saving a document an aborted attempt already

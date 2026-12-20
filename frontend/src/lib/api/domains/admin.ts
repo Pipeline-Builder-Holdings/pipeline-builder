@@ -4,7 +4,7 @@
 import type { ApiCore } from '../core';
 import { buildQuery } from '../util';
 import type { AiUsageReport, AiUsageReportParams } from '@/types/ai-usage';
-import type { ApiResponse, OrgQuotaResponse, OrgIdpConfigDto, OrgIdpConfigCreate, IdpSaveWarning, User, PlanTier, QuotaType, QuotaUsageParams, QuotaUsageBreakdown, QuotaNoticeSettings } from '@/types';
+import type { ApiResponse, PageInfo, OrgQuotaResponse, OrgIdpConfigDto, OrgIdpConfigCreate, IdpSaveWarning, User, PlanTier, QuotaType, QuotaUsageParams, QuotaUsageBreakdown, QuotaNoticeSettings } from '@/types';
 import type { AuditLogEvent, AuditChainVerification } from '@/types/audit';
 import type { ConsoleClass } from '@/lib/admin-console';
 import type { StorageBreakdown } from '@/types/storage-cleanup';
@@ -109,6 +109,9 @@ export interface CascadeRedriveBody {
   reason?: string;
 }
 
+/** `GET /quotas/all`'s largest page. */
+const ORG_QUOTAS_PAGE_SIZE = 1000;
+
 export function adminApi(core: ApiCore) {
   return {
     // ============================================
@@ -161,7 +164,7 @@ export function adminApi(core: ApiCore) {
     }, opts?: { signal?: AbortSignal }) => {
       return core.request<ApiResponse<{
         events: AuditLogEvent[];
-        pagination: { total: number; offset: number; limit: number; hasMore: boolean };
+        pagination: PageInfo;
       }>>(`/api/audit${buildQuery(params)}`, { signal: opts?.signal });
     },
 
@@ -233,7 +236,7 @@ export function adminApi(core: ApiCore) {
     listCascadeLegs: async (params: CascadeLegQuery = {}, opts?: { signal?: AbortSignal }) => {
       return core.request<ApiResponse<{
         legs: CascadeLeg[];
-        pagination: { total: number; limit: number; offset: number; hasMore: boolean };
+        pagination: PageInfo;
       }>>(`/api/admin/cascade${buildQuery({ ...params })}`, { signal: opts?.signal });
     },
 
@@ -346,7 +349,7 @@ export function adminApi(core: ApiCore) {
     },
 
     listUsers: async (params?: { organizationId?: string; role?: string; search?: string; offset?: number; limit?: number }) => {
-      return core.request<ApiResponse<{ users: User[]; pagination: { total: number; offset: number; limit: number; hasMore: boolean } }>>(`/api/users${buildQuery(params)}`);
+      return core.request<ApiResponse<{ users: User[]; pagination: PageInfo }>>(`/api/users${buildQuery(params)}`);
     },
 
     /** POST /users. `isSuperAdmin: true` is a platform-admin grant, so the
@@ -442,7 +445,7 @@ export function adminApi(core: ApiCore) {
     ) => {
       return core.request<ApiResponse<{
         requests: ImpersonationRequestDto[];
-        pagination: { total: number; offset: number; limit: number; hasMore: boolean };
+        pagination: PageInfo;
       }>>(`/api/admin/impersonate/requests${buildQuery({ view, ...page })}`, { signal: opts?.signal });
     },
 
@@ -537,9 +540,20 @@ export function adminApi(core: ApiCore) {
       return core.request<ApiResponse<StorageBreakdown>>('/api/quota/storage/breakdown', { signal: opts?.signal });
     },
 
-    /** Get all orgs with quotas (system admin only). */
+    /** Every org with its quotas (system admin only). The route is paged, so this
+     *  reads on until the reported total: one page must not pass for the fleet. */
     getAllOrgQuotas: async () => {
-      return core.request<ApiResponse<{ organizations: OrgQuotaResponse[]; total: number }>>('/api/quota/all');
+      const organizations: OrgQuotaResponse[] = [];
+      for (;;) {
+        const res = await core.request<ApiResponse<{ organizations: OrgQuotaResponse[]; total: number }>>(
+          `/api/quota/all${buildQuery({ limit: ORG_QUOTAS_PAGE_SIZE, offset: organizations.length })}`,
+        );
+        if (!res.success) return res;
+        organizations.push(...res.data.organizations);
+        if (res.data.organizations.length === 0 || organizations.length >= res.data.total) {
+          return { ...res, data: { organizations, total: res.data.total } };
+        }
+      }
     },
 
     /** Get quotas for a specific org. */
@@ -667,7 +681,7 @@ export function adminApi(core: ApiCore) {
           createdAt: string;
           updatedAt: string;
         }>;
-        pagination: { total: number; limit: number; offset: number; hasMore: boolean };
+        pagination: PageInfo;
       }>>(`/api/pipelines/registry${buildQuery(params)}`);
     },
 
@@ -687,9 +701,8 @@ export function adminApi(core: ApiCore) {
      * @param threshold integer 1-100 (default 80 server-side; 100 = exhausted)
      */
     getAtRiskQuotas: async (threshold?: number) => {
-      const qs = threshold ? `?threshold=${threshold}` : '';
       return core.request<ApiResponse<{ atRisk: AtRiskDimension[]; count: number; threshold: number }>>(
-        `/api/quota/at-risk${qs}`,
+        `/api/quota/at-risk${buildQuery({ threshold: threshold || undefined })}`,
       );
     },
 
@@ -703,14 +716,13 @@ export function adminApi(core: ApiCore) {
      * @param threshold integer 1-100 (default 80 server-side; 100 = exhausted)
      */
     getOrgAtRisk: async (orgId: string, threshold?: number) => {
-      const qs = threshold ? `?threshold=${threshold}` : '';
       return core.request<ApiResponse<{
         atRisk: AtRiskDimension[];
         count: number;
         total: number;
         threshold: number;
         orgId: string;
-      }>>(`/api/quota/${encodeURIComponent(orgId)}/at-risk${qs}`);
+      }>>(`/api/quota/${encodeURIComponent(orgId)}/at-risk${buildQuery({ threshold: threshold || undefined })}`);
     },
   };
 }

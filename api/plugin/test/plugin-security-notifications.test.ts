@@ -20,6 +20,34 @@ process.env.SECRET_ENCRYPTION_KEY = 'a'.repeat(64);
 process.env.PLATFORM_FRONTEND_URL = 'https://pb.example.com';
 
 const h = setupEcosystemHarness();
+/** Just enough Redis for the real dedupe store: sets with a TTL, on a clock the test moves. */
+const redis = {
+  now: 0,
+  sets: new Map<string, { members: Set<string>; expiresAt: number | null }>(),
+  live(key: string) {
+    const e = this.sets.get(key);
+    if (e && e.expiresAt !== null && e.expiresAt <= this.now) this.sets.delete(key);
+    return this.sets.get(key);
+  },
+  async sadd(key: string, member: string) {
+    const e = this.live(key) ?? { members: new Set<string>(), expiresAt: null };
+    this.sets.set(key, e);
+    if (e.members.has(member)) return 0;
+    e.members.add(member);
+    return 1;
+  },
+  async srem(key: string, ...members: string[]) { members.forEach((m) => this.live(key)?.members.delete(m)); },
+  async pttl(key: string) {
+    const e = this.live(key);
+    if (!e) return -2;
+    return e.expiresAt === null ? -1 : e.expiresAt - this.now;
+  },
+  async pexpire(key: string, ms: number) {
+    const e = this.live(key);
+    if (e) e.expiresAt = this.now + ms;
+  },
+};
+jest.unstable_mockModule('../src/queue/connections.js', () => ({ getHealthRedisConnection: () => redis }));
 const svc = await import('../src/services/plugin-security-notifications.js');
 const { EcosystemError } = await import('../src/services/ecosystem/context.js');
 
@@ -483,6 +511,20 @@ describe('pipeline-owner notices', () => {
     // A removal attempt reads as such.
     await svc.notifyPipelineVulnerable({ ...n, pipelineId: 'pipe-2', trigger: 'removal', suggestedVersion: null });
     expect((h.notify.mock.calls[1]![2] as { text: string }).text).toContain('cannot be deleted while this pipeline uses it');
+  });
+
+  it('REGRESSION: a pipeline looked up more than once a day is still told again after 24 hours', async () => {
+    svc.setNoticeDedupeStoreForTests();
+    const n = {
+      orgId: ORG, pipelineId: 'pipe-busy', pipelineName: 'web', stepKey: 's', plugin: 'lint', version: '1.0.0', severity: 'error' as const, warnings: [], trigger: 'lookup' as const,
+    };
+    const HOUR = 3_600_000;
+    for (const at of [0, 10, 20, 25]) {
+      redis.now = at * HOUR;
+      await svc.notifyPipelineVulnerable(n);
+    }
+    // Hours 10 and 20 fall inside the first day; hour 25 starts the next one.
+    expect(h.notify).toHaveBeenCalledTimes(2);
   });
 
   it('N32 the relay could not take is NOT remembered: the next lookup sends it', async () => {

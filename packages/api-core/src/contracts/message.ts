@@ -28,7 +28,7 @@ import { MESSAGE_SUBJECT_MAX } from '../validation/message-schemas.js';
  * system, not written by a person. The subject shares the message column's
  * `MESSAGE_SUBJECT_MAX`.
  */
-export const NOTIFY_CONTENT_MAX = 10000;
+export const NOTIFY_CONTENT_MAX = 10_000;
 
 /** `recipient_org_id` / `recipient_user_id` are VARCHAR(255). */
 const NOTIFY_RECIPIENT_ID_MAX = 255;

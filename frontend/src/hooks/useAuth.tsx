@@ -95,7 +95,8 @@ interface AuthContextType {
   logout: (opts?: { reason?: SignInReason; idleTimeoutMinutes?: number }) => Promise<void>;
   refreshUser: (opts?: { force?: boolean }) => Promise<void>;
   /** Switch active organization. Re-issues tokens and refreshes user profile with the new org's role. */
-  switchOrganization: (orgId: string) => Promise<void>;
+  /** Resolves to the profile in the new org, or null when it could not be read (the session has moved either way). */
+  switchOrganization: (orgId: string) => Promise<User | null>;
   /** Optimistically clear the local `needsOnboarding` flag after the onboarding
    *  endpoint succeeds — so the auth guard won't bounce the user back to the
    *  onboarding screen if the follow-up profile refresh transiently fails. */
@@ -180,7 +181,7 @@ export function AuthProvider({ children, deferInit = false }: { children: ReactN
   // Single-flight guard: coalesce concurrent refreshes (e.g. a tab-focus storm)
   // into one in-flight request. This both avoids redundant profile fetches and
   // prevents a late-resolving stale response from clobbering a newer one.
-  const refreshInFlightRef = useRef<Promise<void> | null>(null);
+  const refreshInFlightRef = useRef<Promise<User | null> | null>(null);
   const refreshGenRef = useRef(0);
   /** Epoch ms of the last tab-focus-triggered refresh (see the throttle below). */
   const lastVisibilityRefreshRef = useRef(0);
@@ -200,7 +201,7 @@ export function AuthProvider({ children, deferInit = false }: { children: ReactN
    * Refresh user profile from API
    * Uses useCallback to maintain stable reference
    */
-  const refreshUser = useCallback(async (opts?: { force?: boolean }) => {
+  const loadUser = useCallback(async (opts?: { force?: boolean }): Promise<User | null> => {
     // `force` bypasses coalescing so a caller that just changed identity (e.g.
     // switchOrganization swapped the token) gets a FRESH fetch instead of the
     // in-flight one that ran under the previous token.
@@ -209,11 +210,11 @@ export function AuthProvider({ children, deferInit = false }: { children: ReactN
     // in-flight refresh (older token / pre-switch) that resolves late is
     // discarded, so it can't clobber the newer identity's profile.
     const gen = ++refreshGenRef.current;
-    const run = (async () => {
+    const run = (async (): Promise<User | null> => {
     try {
       if (api.isAuthenticated()) {
         const response = await api.getProfile();
-        if (gen !== refreshGenRef.current) return; // superseded by a newer refresh
+        if (gen !== refreshGenRef.current) return null; // superseded by a newer refresh
 
         const rawUser = response.data?.user as RawUserData | undefined;
 
@@ -261,11 +262,11 @@ export function AuthProvider({ children, deferInit = false }: { children: ReactN
           // can do nothing about until they enrol.
           if (isEnrolmentPendingSession()) {
             setOrganizations((prev) => (prev.length === 0 ? prev : []));
-            return;
+            return userData;
           }
           try {
             const orgRes = await api.getUserOrganizations();
-            if (gen !== refreshGenRef.current) return; // superseded while the list loaded
+            if (gen !== refreshGenRef.current) return null; // superseded while the list loaded
             const orgs = (orgRes.data?.organizations || []).map(o => ({
               id: o.organizationId,
               name: o.organizationName,
@@ -284,22 +285,23 @@ export function AuthProvider({ children, deferInit = false }: { children: ReactN
             }));
             setOrganizations((prev) => keepIfUnchanged(prev, orgs));
           } catch {
-            if (gen !== refreshGenRef.current) return;
+            if (gen !== refreshGenRef.current) return null;
             setOrganizations((prev) => (prev.length === 0 ? prev : []));
           }
-          return;
+          return userData;
         }
         // Authenticated request returned an unexpected non-success envelope
         // (no user, but a 2xx). Treat as an invalid session.
         setUser(null);
         setAuthError(null);
-        return;
+        return null;
       }
       // No token at all — genuinely signed out.
       setUser(null);
       setAuthError(null);
+      return null;
     } catch (err) {
-      if (gen !== refreshGenRef.current) return; // superseded — don't apply stale error state
+      if (gen !== refreshGenRef.current) return null; // superseded — don't apply stale error state
       // Only sign the user out on a genuine auth failure (401 — token expired
       // or revoked). A network blip or 5xx is transient: keep the current user
       // and surface a retryable error instead of silently logging them out.
@@ -315,13 +317,17 @@ export function AuthProvider({ children, deferInit = false }: { children: ReactN
       } else {
         setAuthError(err instanceof Error ? err : new Error('Failed to refresh session'));
       }
+      return null;
     }
     })();
     refreshInFlightRef.current = run;
     // Only clear the shared slot if it still points at THIS run (a concurrent
     // forced refresh may have replaced it).
-    try { await run; } finally { if (refreshInFlightRef.current === run) refreshInFlightRef.current = null; }
+    try { return await run; } finally { if (refreshInFlightRef.current === run) refreshInFlightRef.current = null; }
   }, []);
+
+  /** {@link loadUser} for callers that read the profile off the context. */
+  const refreshUser = useCallback(async (opts?: { force?: boolean }): Promise<void> => { await loadUser(opts); }, [loadUser]);
 
   /**
    * Initialize auth state on mount
@@ -504,8 +510,8 @@ export function AuthProvider({ children, deferInit = false }: { children: ReactN
     clearSessionCaches();
     // Force a fresh, non-coalesced refresh under the NEW org's token — a refresh
     // already in flight under the previous token must not satisfy this reload.
-    await refreshUser({ force: true });
-  }, [refreshUser]);
+    return loadUser({ force: true });
+  }, [loadUser]);
 
   const markOnboardingComplete = useCallback(() => {
     setUser((u) => (u ? { ...u, needsOnboarding: false } : u));

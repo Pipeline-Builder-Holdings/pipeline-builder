@@ -53,6 +53,7 @@ import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 
 import { isCanaryPlugin } from './canary.js';
 import { removeQueuedRemediationJobs } from './cancel.js';
+import { remediationJobData } from './dto.js';
 import { remainingOf } from './engine.js';
 import { auditRemediation, countStage, sendOwnerRequest } from './lifecycle.js';
 import { recordRolloutStart } from './rollout-start.js';
@@ -123,6 +124,20 @@ export function queuePriority(orgId: string, p: RemediationPriorityInput): numbe
   return isSystemOrgId(orgId) ? half : SYSTEM_PRIORITY_CEILING + half;
 }
 
+/** What a remediation's queue order is judged on: its findings and how many pipelines use the version. */
+function priorityInputOf(targeted: readonly PluginScanFinding[], pipelineCount: number): RemediationPriorityInput {
+  return {
+    kev: targeted.some((f) => f.kev === true),
+    maxEpss: targeted.reduce((m, f) => Math.max(m, typeof f.epss === 'number' ? f.epss : 0), 0),
+    pipelineCount,
+  };
+}
+
+/** The priority of a run re-queued for an existing row (a retry, a stranded row): known-exploited first, nothing else re-read. */
+export function requeuePriority(row: Pick<PluginRemediation, 'orgId' | 'targeted'>): number {
+  return queuePriority(row.orgId, { kev: (row.targeted ?? []).some((f) => f.kev === true), maxEpss: 0, pipelineCount: 0 });
+}
+
 export interface QueueDeps {
   /** Add the job to the org's tier queue. */
   enqueue(orgId: string, data: PluginRemediationJobData, opts: { jobId: string; priority: number }): Promise<void>;
@@ -145,8 +160,7 @@ const LIVE_STATES: ReadonlySet<string> = new Set(LIVE_JOB_STATES);
 /** The job a stranded row needs: its build, or (approved, not yet published) its approved run. */
 function strandedJob(row: PluginRemediation): { jobId: string; priority: number } | null {
   if (row.stage === 'queued' || row.stage === 'rebuild' || row.stage === 'libraries') {
-    const kev = (row.targeted ?? []).some((f) => f.kev === true);
-    return { jobId: pluginRemediationJobId(row.id), priority: queuePriority(row.orgId, { kev, maxEpss: 0, pipelineCount: 0 }) };
+    return { jobId: pluginRemediationJobId(row.id), priority: requeuePriority(row) };
   }
   // A toolchain candidate's approved publish has its own lease and resume scheduler.
   if (row.stage === 'awaiting_approval' && row.decidedAt && row.kind !== 'toolchain') return { jobId: pluginRemediationApprovedJobId(row.id), priority: 1 };
@@ -189,9 +203,7 @@ async function recoverStranded(row: PluginRemediation, result: QueuePassResult, 
   const marked = await updateRemediation(row.id, { error: `${STRANDED_MARK}${n + 1}` }, [row.stage]);
   if (!marked) return;
   await removeQueuedRemediationJobs(row.id);
-  await deps.enqueue(row.orgId, {
-    kind: 'plugin-remediation', remediationId: row.id, orgId: row.orgId, pluginId: row.pluginId, pluginName: row.pluginName, fromVersion: row.fromVersion,
-  }, job);
+  await deps.enqueue(row.orgId, remediationJobData(row), job);
   result.requeued++;
   logger.warn('Stranded remediation re-enqueued', { remediationId: row.id, stage: row.stage, requeue: n + 1 });
 }
@@ -345,11 +357,7 @@ export async function queuePassRemediations(candidates: readonly RemediationCand
       const pipelines = await pipelinesUsing({ pluginName: c.name, pluginVersion: c.version, imageDigest: c.imageDigest }).catch(unknownPipelines(row.id));
       queued.push({
         row,
-        priority: {
-          kev: targeted.some((f) => f.kev === true),
-          maxEpss: targeted.reduce((m, f) => Math.max(m, typeof f.epss === 'number' ? f.epss : 0), 0),
-          pipelineCount: pipelines.length,
-        },
+        priority: priorityInputOf(targeted, pipelines.length),
       });
     } catch (err) {
       logger.warn('Remediation not queued for one version', { ...(c.kind === 'plugin' ? { pluginId: c.id } : { listingId: c.listingId }), error: errorMessage(err) });
@@ -368,9 +376,7 @@ export async function queuePassRemediations(candidates: readonly RemediationCand
   queued.sort((a, b) => (isSystemOrgId(a.row.orgId) === isSystemOrgId(b.row.orgId) ? compareRemediationPriority(a.priority, b.priority) : isSystemOrgId(a.row.orgId) ? -1 : 1));
   for (const { row, priority } of queued) {
     try {
-      await deps.enqueue(row.orgId, {
-        kind: 'plugin-remediation', remediationId: row.id, orgId: row.orgId, pluginId: row.pluginId, pluginName: row.pluginName, fromVersion: row.fromVersion,
-      }, { jobId: pluginRemediationJobId(row.id), priority: queuePriority(row.orgId, priority) });
+      await deps.enqueue(row.orgId, remediationJobData(row), { jobId: pluginRemediationJobId(row.id), priority: queuePriority(row.orgId, priority) });
       result.queued++;
     } catch (err) {
       // Failed ENQUEUE_FAILED (retryable): POST …/retry (or the next findings change) starts it again.
@@ -430,11 +436,7 @@ async function queueToolchainRelease(
   const pipelines = await pipelinesUsing({ pluginName: MANAGED_TOOLCHAIN.bootstrap, pluginVersion: release, imageDigest }).catch(unknownPipelines(row.id));
   return {
     row,
-    priority: {
-      kev: targeted.some((f) => f.kev === true),
-      maxEpss: targeted.reduce((m, f) => Math.max(m, typeof f.epss === 'number' ? f.epss : 0), 0),
-      pipelineCount: pipelines.length,
-    },
+    priority: priorityInputOf(targeted, pipelines.length),
   };
 }
 
@@ -499,7 +501,6 @@ async function sweepOne(row: PluginRemediation, result: QueuePassResult, deps: P
     // A toolchain candidate superseded by a newer release: its images go; it never rolls out.
     if (row.kind === 'toolchain') {
       await (deps.discardToolchainCandidate ?? liveDiscardToolchainCandidate)(row).catch((err) => logger.warn('Superseded toolchain candidate not discarded', { remediationId: row.id, error: errorMessage(err) }));
-      return;
     }
     return;
   }

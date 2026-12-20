@@ -363,10 +363,18 @@ async function rescanTenantRow(ctx: PassContext, row: TenantRow): Promise<'resca
   }
 
   const { newFindings, audits, ...cols } = evaluate(ctx, image, { ...row, imageDigest: row.imageDigest! }, row.name, { kind: 'plugin', orgId: row.orgId });
-  await withTenantTx((tx) => tx
+  // Only while the row still holds the image scanned: an overwrite build that
+  // landed since brought its own digest and scan, which this older one must not
+  // replace — nor report to anyone.
+  const [current] = await withTenantTx((tx) => tx
     .update(schema.plugin)
     .set({ ...scanColumns(scan), ...cols, ...(runAsRoot !== null ? { runAsRoot } : {}) })
-    .where(eq(schema.plugin.id, row.id)));
+    .where(and(eq(schema.plugin.id, row.id), eq(schema.plugin.imageDigest, row.imageDigest!)))
+    .returning({ id: schema.plugin.id }));
+  if (!current) {
+    logger.info('Version replaced or removed while it was rescanned; its older scan is discarded', { pluginId: row.id, imageDigest: row.imageDigest });
+    return 'rescanned';
+  }
   for (const a of audits) recordAudit(a);
   if (cols.scanFlag) ctx.result.flagged++;
   ctx.remediationCandidates.push({
@@ -790,6 +798,11 @@ function defaultDeps(redis: RescanRedis, store: RescanRunStore = rescanRunStore,
 
 const epochSeconds = (d: Date) => Math.floor(d.getTime() / 1000);
 
+/** `run` when it is a pass still running: marked so, and reporting a fresh heartbeat. */
+function liveRun<T extends { outcome: string; heartbeatAt: Date }>(run: T | null, now: Date): T | null {
+  return run?.outcome === 'running' && now.getTime() - run.heartbeatAt.getTime() <= HEARTBEAT_STALE_MS ? run : null;
+}
+
 /**
  * Publish the schedule's gauges from the run history: the latest slot a
  * completed pass is expected by, the next slot, whether a pass is running (and
@@ -809,9 +822,9 @@ async function publishScheduleGauges(deps: RescanTickDeps): Promise<void> {
   // schedule period away): PluginVulnRescanNeverCompleted stays quiet meanwhile.
   const awaitingFirstSlot = !latest && (!expectedBy || expectedBy.getTime() <= deps.startedAt.getTime());
   setGauge('plugin_vuln_rescan_awaiting_first_slot', {}, awaitingFirstSlot ? 1 : 0);
-  const running = latest?.outcome === 'running' && now.getTime() - latest.heartbeatAt.getTime() <= HEARTBEAT_STALE_MS;
+  const running = liveRun(latest, now);
   setGauge('plugin_vuln_rescan_running', {}, running ? 1 : 0);
-  setGauge('plugin_vuln_rescan_current_started_timestamp_seconds', {}, running ? epochSeconds(latest!.startedAt) : 0);
+  setGauge('plugin_vuln_rescan_current_started_timestamp_seconds', {}, running ? epochSeconds(running.startedAt) : 0);
   const last = await deps.store.lastCompletedAt();
   if (last) setGauge('plugin_vuln_rescan_last_completed_timestamp_seconds', {}, epochSeconds(last));
 }
@@ -956,8 +969,7 @@ export async function requestRescan(requestedBy: string, deps: RescanTickDeps = 
   }
   await deps.redis.set(RESCAN_REQUEST_KEY, JSON.stringify({ requestedBy, requestedAt: now.toISOString() }));
   const latest = await deps.store.latest();
-  const runningNow = latest?.outcome === 'running' && now.getTime() - latest.heartbeatAt.getTime() <= HEARTBEAT_STALE_MS;
-  return { queued: true, runningNow };
+  return { queued: true, runningNow: liveRun(latest, now) !== null };
 }
 
 /** One run as the console shows it. */
@@ -997,7 +1009,7 @@ export async function rescanStatus(deps: RescanTickDeps = defaultDeps(getHealthR
   const schedule = parseCron(deps.schedule);
   const runs = await deps.store.recent(10);
   const latest = runs[0] ?? null;
-  const running = latest?.outcome === 'running' && now.getTime() - latest.heartbeatAt.getTime() <= HEARTBEAT_STALE_MS ? latest : null;
+  const running = liveRun(latest, now);
   const ttl = await deps.redis.pttl(RESCAN_REQUEST_THROTTLE_KEY);
   const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
   return {

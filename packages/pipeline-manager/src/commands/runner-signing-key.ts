@@ -23,7 +23,7 @@ import {
 import { Command } from 'commander';
 import { refusalUnavailableReason, runnersUnavailableMessage } from './setup-account.js';
 import { buildStepUpProvider, chooseStepUp } from './store-token.js';
-import { cliEnv } from '../config/cli.constants.js';
+import { cliEnv, RUNNERS_ROUTE, SIGNING_KEY_ROUTE } from '../config/cli.constants.js';
 import { auditLog } from '../utils/audit-log.js';
 import { createAuthenticatedClientAsync, printCommandHeader, printSslWarning, withSslOptions } from '../utils/command-utils.js';
 import { ERROR_CODES, handleError } from '../utils/error-handler.js';
@@ -31,8 +31,6 @@ import { printKeyValue, printSection, printSuccess, printWarning, setMachineOutp
 import { apiRefusal, unwrapData } from '../utils/response-utils.js';
 import { STEP_UP_HEADER, type StepUpProvider } from '../utils/service-account.js';
 
-const RUNNERS_ROUTE = '/api/pipelines/runners';
-const SIGNING_KEY_ROUTE = `${RUNNERS_ROUTE}/signing-key`;
 const PANEL = 'Organization → Account connectors (Connector settings)';
 
 export const SIGNING_KEY_ACTIONS = ['status', 'generate', 'rotate', 'finish'] as const;

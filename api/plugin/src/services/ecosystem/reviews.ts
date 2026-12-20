@@ -58,7 +58,7 @@ import { can, EcosystemError, lacking, type Caller } from './context.js';
 import { notifyReplied, notifyReviewHeld, notifyReviewPosted, notifySecurityReport } from './review-notify.js';
 import { replies, reports, reviewHistory, reviews, votes } from './reviews-store.js';
 import { refreshListingRating } from './stats.js';
-import { listings, publishers, versions } from './store.js';
+import { atomically, listings, publishers, versions } from './store.js';
 import { isActiveListing } from './util.js';
 import { config } from '../../config.js';
 import { DAY_MS } from '../../helpers/time.js';
@@ -361,20 +361,24 @@ export async function updateReview(caller: Caller, id: string, body: unknown) {
   const reply = await replies.byReview(review.id);
   if (changed.length === 0) return { review: ownReviewView(review, reply, publisher) };
 
-  await reviewHistory.append({ reviewId: review.id, version: review.version, rating: review.rating, title: review.title, bodyMd: review.bodyMd });
   const verified = await verifiedUse(caller, publisher, listing);
   // An edit can trip the link filter; it never lifts an existing hold.
   const hold = review.status === 'published' ? await holdFor(listing, { title: next.title, bodyMd: next.bodyMd, verifiedUse: verified }, false) : null;
   // Guarded on the status read above: a moderator's removal (or hold) in the
-  // meantime wins, rather than this edit rewriting — or re-holding — it.
-  const updated = await reviews.transition(review.id, review.status, {
-    ...next,
-    bodyHtml: next.bodyMd ? renderUntrustedMarkdown(next.bodyMd) : null,
-    verifiedUse: verified,
-    authorDisplayName: authorDisplayName(caller),
-    ...(hold ? { status: 'held' as const, holdReason: hold } : {}),
+  // meantime wins, rather than this edit rewriting — or re-holding — it. The
+  // prior text is kept in the same transaction: an edit that lost leaves none.
+  const updated = await atomically(async () => {
+    const edited = await reviews.transition(review.id, review.status, {
+      ...next,
+      bodyHtml: next.bodyMd ? renderUntrustedMarkdown(next.bodyMd) : null,
+      verifiedUse: verified,
+      authorDisplayName: authorDisplayName(caller),
+      ...(hold ? { status: 'held' as const, holdReason: hold } : {}),
+    });
+    if (!edited) throw new EcosystemError(ErrorCode.CONFLICT, 'The review was moderated meanwhile; reload it before editing.');
+    await reviewHistory.append({ reviewId: review.id, version: review.version, rating: review.rating, title: review.title, bodyMd: review.bodyMd });
+    return edited;
   });
-  if (!updated) throw new EcosystemError(ErrorCode.CONFLICT, 'The review was moderated meanwhile; reload it before editing.');
   ecosystemAudit({
     action: 'plugin.review.update',
     actor: actorId({ userId: caller.userId }),
@@ -558,16 +562,21 @@ export async function putReply(caller: Caller, id: string, body: unknown) {
   const { review, listing, publisher } = await replyTarget(caller, id);
   const values = { bodyMd: input.body, bodyHtml: renderUntrustedMarkdown(input.body), authorUserId: caller.userId };
   const existing = await replies.byReview(review.id);
-  // One reply per review (keyed on the review): a concurrent first reply that
-  // won the insert makes this one an edit of it, not a 500.
-  let created = !existing;
-  const reply = existing
-    ? (await replies.update(review.id, values))!
-    : await replies.insert({ reviewId: review.id, publisherId: publisher.id, ...values }).catch(async (err: unknown) => {
+  const edit = () => replies.update(review.id, values);
+  // One reply per review (keyed on the review), so each write that loses a race
+  // becomes the other one, not a 500: an edit of a reply deleted meanwhile
+  // writes it again, a first reply that lost the insert edits the one that won.
+  let reply = existing ? await edit() : null;
+  let created = false;
+  if (!reply) {
+    created = true;
+    reply = await replies.insert({ reviewId: review.id, publisherId: publisher.id, ...values }).catch(async (err: unknown) => {
       if (!isUniqueViolation(err)) throw err;
       created = false;
-      return (await replies.update(review.id, values))!;
+      return edit();
     });
+  }
+  if (!reply) throw new EcosystemError(ErrorCode.CONFLICT, 'The reply changed meanwhile; reload it.');
   ecosystemAudit({ action: created ? 'plugin.review.reply.create' : 'plugin.review.reply.update', actor: actorId({ userId: caller.userId }), orgId: caller.orgId, affectedOrgId: publisher.ownerOrgId ?? SYSTEM_ORG_ID, targetType: 'plugin_review', targetId: review.id, details: { listing: `${publisher.handle}/${listing.name}` } });
   if (created) await notifyReplied(publisher, listing, review);
   return { reply: { ...replyView(reply, publisher), bodyMd: reply.bodyMd } };

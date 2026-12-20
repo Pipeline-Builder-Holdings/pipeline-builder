@@ -64,3 +64,29 @@ describe('ComposeModal footer Cancel', () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('ComposeModal drafts and keys', () => {
+  it('reopens addressed to support, not to the recipient of the cancelled draft', () => {
+    const full = { ...props, canWrite: true, recentRecipients: [{ value: 'org-b', label: 'Beta' }] };
+    const { rerender } = render(<ComposeModal isOpen {...full} supportAlias="help@example.test" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Beta' }));
+    expect(screen.getByLabelText('Recipient organization')).toHaveValue('org-b');
+    rerender(<ComposeModal isOpen={false} {...full} supportAlias="help@example.test" />);
+    rerender(<ComposeModal isOpen {...full} supportAlias="help@example.test" />);
+    expect(screen.getByLabelText('Recipient organization')).toHaveValue('help@example.test');
+    // Untouched, so it closes without asking.
+    cancel();
+    expect(discardPrompt()).toBeNull();
+  });
+
+  it('does not send on the Enter that confirms an IME candidate', async () => {
+    render(<ComposeModal isOpen {...props} supportAlias="support@example.test" />);
+    const box = document.querySelector('textarea')!;
+    fireEvent.change(box, { target: { value: 'こんに' } });
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(box, { key: 'Enter', keyCode: 229 });
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+  });
+});

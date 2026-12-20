@@ -31,7 +31,7 @@
  * between a test and the one recovery path there is.
  */
 
-import { createLogger } from '@pipeline-builder/api-core';
+import { createLogger, isDuplicateKeyError } from '@pipeline-builder/api-core';
 import { Types } from 'mongoose';
 import { auditService } from './audit-service.js';
 import {
@@ -60,7 +60,6 @@ import {
   WebAuthnCredential,
   type MfaResetRequestData,
 } from '../models/index.js';
-import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 
 const logger = createLogger('mfa-recovery');

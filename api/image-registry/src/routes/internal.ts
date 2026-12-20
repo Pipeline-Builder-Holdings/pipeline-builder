@@ -62,13 +62,6 @@ export const OWN_BODY_PARSER_PATHS = [
 ] as const;
 
 /**
- * Base path (under `/internal`) of the per-org storage reading. The quota
- * service's client (api/quota `REGISTRY_STORAGE_USAGE_PATH`) calls
- * `/internal/storage-usage/<orgId>` on this service directly — keep the two in step.
- */
-export const STORAGE_USAGE_PATH = contractRoute(C.orgStorageUsage, MOUNT).replace(/\/:orgId$/, '');
-
-/**
  * Delete one manifest by digest plus the cosign `.sig` / `.att` companion tags
  * signed for it — and, for a multi-arch index (every BuildKit plugin build: the
  * image plus its provenance), the child manifests no surviving tag still needs,

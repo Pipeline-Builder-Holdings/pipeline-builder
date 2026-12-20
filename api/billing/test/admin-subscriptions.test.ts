@@ -142,7 +142,6 @@ jest.unstable_mockModule('../src/helpers/billing-helpers.js', () => ({
   recordReactivatePlanMissing: (...a: unknown[]) => mockRecordReactivate(...a),
   billingServiceAuth: (_orgId: string) => 'Bearer service-token',
   createBillingEvent: mockCreateBillingEvent,
-  isVersionConflict: (err: unknown) => (err as { name?: string } | null)?.name === 'VersionError',
   restartPeriod: (sub: any, interval: string, now: Date = new Date()) => {
     sub.currentPeriodStart = now;
     sub.billingAnchorDay = now.getUTCDate();
@@ -626,6 +625,38 @@ describe('PUT /admin/subscriptions/:id', () => {
 
     expect(sub.increment).toHaveBeenCalled();
     expect(mockSendError).toHaveBeenCalledWith(res, 409, expect.stringContaining('changed while the override'), 'CONFLICT');
+    expect(mockSyncTierToQuotaService).not.toHaveBeenCalled();
+  });
+
+  // An org holds at most one manageable subscription (a unique index). Reviving an
+  // old row beside the live one was re-priced at the provider, then died in save().
+  it('refuses to revive a subscription when the org already has another live one, before touching the provider', async () => {
+    const sub = makeSubscription({ status: 'canceled', planId: 'developer', externalId: 'ext-old' });
+    mockSubscriptionFindById.mockResolvedValue(sub);
+    mockPlanFindOne.mockResolvedValue({ _id: 'pro', name: 'Pro', tier: 'pro', isActive: true });
+    mockSubscriptionExists.mockResolvedValueOnce({ _id: 'other-sub' });
+    mockValidateBody.mockReturnValue({ ok: true, value: { status: 'active', planId: 'pro' } });
+
+    const res = mockRes();
+    await handler(mockReq({ params: { id: '64b000000000000000000001' } }), res);
+
+    expect(mockSendError).toHaveBeenCalledWith(res, 409, expect.stringContaining('already has'), 'CONFLICT');
+    expect(mockUpdateSubscription).not.toHaveBeenCalled();
+    expect(sub.save).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 with no side effects when a live subscription appears during the override (unique index)', async () => {
+    const sub = makeSubscription({
+      status: 'canceled',
+      save: jest.fn<AnyFn>().mockRejectedValue(Object.assign(new Error('E11000 duplicate key'), { code: 11000 })),
+    });
+    mockSubscriptionFindById.mockResolvedValue(sub);
+    mockValidateBody.mockReturnValue({ ok: true, value: { status: 'active' } });
+
+    const res = mockRes();
+    await handler(mockReq({ params: { id: '64b000000000000000000001' } }), res);
+
+    expect(mockSendError).toHaveBeenCalledWith(res, 409, expect.stringContaining('already has'), 'CONFLICT');
     expect(mockSyncTierToQuotaService).not.toHaveBeenCalled();
   });
 

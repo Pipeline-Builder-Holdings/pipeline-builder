@@ -8,6 +8,7 @@
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
+import { StepUpRequiredError } from '../src/lib/api/errors';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { OrgIdpConfigModal } from '../src/components/admin/OrgIdpConfigModal';
 import { at } from './helpers/at';
@@ -130,4 +131,18 @@ describe('OrgIdpConfigModal — save warnings', () => {
     expect(toastWarning).toHaveBeenCalledTimes(1);
     expect(toastWarning).toHaveBeenCalledWith(WARNING.message);
   });
+});
+
+it('a save the global step-up dialog replayed closes the modal, with its warning', async () => {
+  // Refused again (the token raced its expiry); the global dialog replays it.
+  const refusal = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+  refusal.attachResume(Promise.resolve({ success: true, data: { config: {}, warnings: [WARNING] } }));
+  patchOrgIdpConfig.mockRejectedValue(refusal);
+  const onClose = jest.fn<AnyFn>();
+  render(<OrgIdpConfigModal org={org} onClose={onClose} />);
+  await screen.findByRole('checkbox', { name: /acme\.io/ });
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'confirm step-up' }));
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  expect(toastWarning).toHaveBeenCalledWith(WARNING.message);
 });

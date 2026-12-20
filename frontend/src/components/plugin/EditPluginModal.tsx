@@ -279,7 +279,7 @@ export default function EditPluginModal({ plugin, canPublish, onClose, onSaved }
       <Button variant="secondary" onClick={requestClose} disabled={saving}>
         Cancel
       </Button>
-      <Button onClick={() => void saveAllM.run()} disabled={readOnly || loadingRecord}>
+      <Button onClick={() => void saveAllM.run()} disabled={readOnly || loadingRecord || !!success}>
         {saving ? (<><LoadingSpinner size="sm" className="mr-2" label={null} />Saving...</>) : 'Save Changes'}
       </Button>
     </div>
@@ -308,8 +308,10 @@ export default function EditPluginModal({ plugin, canPublish, onClose, onSaved }
   };
 
   return (
-    <Modal title="Edit plugin" onClose={onClose} maxWidth="max-w-2xl" tall footer={footer} dirty={dirty}>
+    <Modal title="Edit plugin" onClose={onClose} maxWidth="max-w-2xl" tall footer={footer} dirty={dirty} busy={saving}>
       <ErrorAlert message={saveError} />
+      {/* The reload after a conflict failed: the form still holds the old version. */}
+      {p && fetchError && <ErrorAlert message={formatError(fetchError, 'Failed to load plugin')} onRetry={reload} />}
       <ConcurrencyConflictAlert show={conflict} onReload={handleReload} reloading={fetching} />
       {frozenMessage && (
         <WarningAlert

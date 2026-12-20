@@ -67,15 +67,19 @@ function HowItWorks() {
   );
 }
 
+/** Notice title per refusal. `disabled` replaces the whole form (see `Disabled`), so it has none. */
+const ERROR_TITLE = {
+  limit: 'Submission limit reached',
+  name_taken: 'That name is taken',
+  pow: 'Anti-spam check failed',
+  validation: 'Some details need fixing',
+  other: 'Something went wrong',
+} as const satisfies Record<Exclude<SubmissionErrorInfo['kind'], 'disabled'>, string>;
+
 function ErrorNotice({ error }: { error: SubmissionErrorInfo }) {
   if (error.kind === 'disabled') return null;
-  const title = error.kind === 'limit' ? 'Submission limit reached'
-    : error.kind === 'name_taken' ? 'That name is taken'
-      : error.kind === 'pow' ? 'Anti-spam check failed'
-        : error.kind === 'validation' ? 'Some details need fixing'
-          : 'Something went wrong';
   return (
-    <Callout variant={error.kind === 'pow' ? 'warning' : 'danger'} title={title}>
+    <Callout variant={error.kind === 'pow' ? 'warning' : 'danger'} title={ERROR_TITLE[error.kind]}>
       <span data-testid="submit-error" data-kind={error.kind}>{error.message}</span>
       {error.kind === 'limit' && error.retryAfter ? <> (retry in about {Math.ceil(error.retryAfter / 60)} min)</> : null}
     </Callout>

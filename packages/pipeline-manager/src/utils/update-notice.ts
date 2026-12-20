@@ -18,11 +18,11 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { compareSemver, isSemver } from '@pipeline-builder/api-core';
 import pico from 'picocolors';
+import { PACKAGE_NAME } from './npm-verify.js';
 import { APP_NAME, APP_VERSION } from '../config/cli.constants.js';
 
 export const NO_UPDATE_CHECK_ENV = 'PIPELINE_MANAGER_NO_UPDATE_CHECK';
 export const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
-const PACKAGE_NAME = '@pipeline-builder/pipeline-manager';
 
 export interface UpdateCache { checkedAt: number; latest?: string }
 

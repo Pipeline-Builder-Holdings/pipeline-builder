@@ -207,7 +207,9 @@ export async function buildOrgSigner(deps: RunnerDeps, orgId: string): Promise<R
     throw new RunnerRouteError('RUNNER_KEY_MISSING', 'Your organization has no runner signing key yet. A key is created when you register your first runner, or generate one in Settings → Pipeline runners.');
   }
   const key = await privateKeyOf(deps, row);
-  return { signer: createRunRequestSigner(key, undefined, deps.now), versionOrgIds, version };
+  // A switch still ahead happens by the clock alone (no row changes then): the entry ends with it.
+  const switchAt = ctx.signingOrgId === ctx.effectiveOrgId ? null : ctx.transition?.switchAt;
+  return { signer: createRunRequestSigner(key, undefined, deps.now), versionOrgIds, version, ...(switchAt ? { validUntil: switchAt.getTime() } : {}) };
 }
 
 // -- Public keys ------------------------------------------------------------------

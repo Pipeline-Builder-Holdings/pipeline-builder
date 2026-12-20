@@ -9,9 +9,9 @@ import { type PluginPublishRequest, type Publisher } from '@pipeline-builder/pip
 
 import { type Caller } from './context.js';
 import { type PluginRow } from './store.js';
+import { payloadOf } from './util.js';
 
 type Req = PluginPublishRequest;
-const payloadOf = (r: Req) => (r.payload ?? {}) as Record<string, unknown>;
 
 // -----------------------------------------------------------------------------
 // Separation of duties

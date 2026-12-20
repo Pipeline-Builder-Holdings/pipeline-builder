@@ -17,11 +17,10 @@
  * keeps a grouped warning+critical pair from acting twice.
  */
 
-import { createLogger, sendError, sendSuccess, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
+import { createLogger, sendSuccess, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
 import { config } from '../config/index.js';
-import { authenticateAlertmanager } from '../helpers/alertmanager-auth.js';
-import { webhookAlerts } from '../helpers/alertmanager-payload.js';
 import { recordAuditEvent } from '../helpers/audit.js';
+import { acceptAutoscaleWebhook } from '../helpers/autoscale-webhook.js';
 import { withController } from '../helpers/controller-helper.js';
 import { incCounter } from '../observability/metrics.js';
 import { expandNodeDisk } from '../services/node-disk-autoexpand.js';
@@ -31,14 +30,9 @@ const logger = createLogger('node-disk-autoexpand');
 const ACTIONABLE = new Set(['NodeDiskFillingUp', 'NodeDiskCriticallyFull']);
 
 export const nodeDiskAutoExpandWebhook = withController('Node disk auto-expand', async (req, res) => {
-  const auth = authenticateAlertmanager('platform', req);
-  if (!auth.ok) {
-    if (auth.reason !== 'no-instances') logger.warn('Node-disk auto-expand rejected', { reason: auth.reason });
-    return sendError(res, auth.status, auth.message);
-  }
-
-  const alerts = webhookAlerts(req.body);
-  if (!alerts) return sendError(res, 400, 'Invalid webhook payload');
+  const call = acceptAutoscaleWebhook(req, res, logger, 'Node-disk auto-expand rejected');
+  if (!call) return;
+  const { instanceId, alerts } = call;
 
   const firing = alerts.filter((a) => a.status === 'firing' && ACTIONABLE.has(a.labels.alertname ?? ''));
   const ignored = alerts.length - firing.length;
@@ -51,7 +45,7 @@ export const nodeDiskAutoExpandWebhook = withController('Node disk auto-expand',
   if (['expanded', 'fs-resized', 'fs-resize-failed', 'error'].includes(result.outcome)) {
     recordAuditEvent({
       action: 'observability.node_disk.autoexpand',
-      actorId: `alertmanager:${auth.instance.id}`,
+      actorId: `alertmanager:${instanceId}`,
       orgId: SYSTEM_ORG_ID,
       targetType: 'ebs-volume',
       ...(result.volumeId ? { targetId: result.volumeId } : {}),
@@ -64,6 +58,6 @@ export const nodeDiskAutoExpandWebhook = withController('Node disk auto-expand',
       },
     });
   }
-  logger.info('Node-disk auto-expand processed', { instance: auth.instance.id, firing: firing.length, outcome: result.outcome });
+  logger.info('Node-disk auto-expand processed', { instance: instanceId, firing: firing.length, outcome: result.outcome });
   sendSuccess(res, 200, { considered: 1, ignored, result });
 });

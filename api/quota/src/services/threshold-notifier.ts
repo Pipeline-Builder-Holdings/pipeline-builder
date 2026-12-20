@@ -48,10 +48,12 @@ import {
   readSigningSecret,
   sendSystemNotification,
   serviceEndpoint,
+  isDuplicateKeyError,
 } from '@pipeline-builder/api-core';
 import type { QuotaType } from '@pipeline-builder/api-core';
 import { tunables } from '../config/tunables.js';
 import { config } from '../config.js';
+import { evictOldestAtCap } from '../helpers/evict-oldest.js';
 import { QUOTA_NOTICE_THRESHOLDS, QuotaNotice, QuotaNoticeSettings, type QuotaNoticeSettingsDocument, type QuotaNoticeThreshold } from '../models/quota-notice.js';
 
 /** `root|type|period|threshold` of every notice this pod knows is claimed. */
@@ -68,10 +70,7 @@ function noticeKey(input: ThresholdInput, threshold: QuotaNoticeThreshold): stri
 }
 
 function rememberClaimed(key: string): void {
-  if (claimedNotices.size >= tunables.cacheMaxEntries) {
-    const oldest = claimedNotices.values().next();
-    if (!oldest.done) claimedNotices.delete(oldest.value);
-  }
+  evictOldestAtCap(claimedNotices);
   claimedNotices.add(key);
 }
 
@@ -79,10 +78,7 @@ async function noticeSettings(rootOrgId: string): Promise<NoticeSettingsRead | n
   const hit = settingsMemo.get(rootOrgId);
   if (hit && hit.expires > Date.now()) return hit.value;
   const value = await QuotaNoticeSettings.findOne({ orgId: rootOrgId }).lean();
-  if (settingsMemo.size >= tunables.cacheMaxEntries) {
-    const oldest = settingsMemo.keys().next();
-    if (!oldest.done) settingsMemo.delete(oldest.value);
-  }
+  evictOldestAtCap(settingsMemo);
   settingsMemo.set(rootOrgId, { value: value ?? null, expires: Date.now() + tunables.noticeSettingsCacheTtlMs });
   return value ?? null;
 }
@@ -166,10 +162,6 @@ export function crossedThresholds(limit: number, used: number, amount: number): 
 /** Every line `used` is at or past (`t% ≤ used`); none for an unlimited or zero limit. */
 function reachedThresholds(limit: number, used: number): QuotaNoticeThreshold[] {
   return crossedThresholds(limit, used, 0);
-}
-
-function isDuplicateKey(err: unknown): boolean {
-  return (err as { code?: number } | null)?.code === 11000;
 }
 
 /** The inbox notice's subject + body. */
@@ -267,7 +259,7 @@ export async function notifyThresholds(input: ThresholdInput): Promise<void> {
           threshold,
         });
       } catch (err) {
-        if (isDuplicateKey(err)) {
+        if (isDuplicateKeyError(err)) {
           rememberClaimed(noticeKey(input, threshold)); // another write already sent it
           continue;
         }

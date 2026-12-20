@@ -118,15 +118,13 @@ export function getWritePinStore(): WritePinStore {
 export function createEnvRedisWritePinStore(): WritePinStore {
   // undefined = not yet attempted; null = attempted and unavailable.
   let cached: PinRedis | null | undefined;
-  let warned = false;
 
   function client(): PinRedis | null {
     if (cached === undefined) {
       cached = createEnvRedisClient<PinRedis>('write-pin');
       if (cached) {
         logger.info('Redis write-pin store initialized', { ttlSeconds: ttlSeconds() });
-      } else if (!warned) {
-        warned = true;
+      } else {
         // Only worth saying when a replica actually exists: without one every
         // read goes to the primary regardless and the pin is irrelevant.
         logger.warn('No Redis configured for the read-after-write pin; every read will use the primary');

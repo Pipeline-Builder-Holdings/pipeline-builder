@@ -869,6 +869,14 @@ describe('PATCH /support/bulk — the queue is unusable at scale without it', ()
     for (const r of rows) expect(r.details).toMatchObject({ to: 'closed', bulk: true, byStaff: true });
   });
 
+  it('counts and audits a thread id sent twice ONCE', async () => {
+    threeCases();
+    const out = await bulk({ threadIds: ['t1', 't1', 't2'], action: 'close' });
+    expect(out.body.data).toEqual({ moved: ['t1', 't2'], requested: 2 });
+    expect(mockCloseCases).toHaveBeenCalledWith(['case-0', 'case-1'], 'user-1');
+    expect(mockRecordAudit).toHaveBeenCalledTimes(2);
+  });
+
   it('audits only the cases that MOVED', async () => {
     threeCases();
     mockAssignCases.mockResolvedValue(['case-1']);

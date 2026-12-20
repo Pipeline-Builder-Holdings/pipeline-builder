@@ -52,6 +52,8 @@ export default function AdminOffersPage() {
   // A ref, not state: `load` re-reads with the applied filter without being
   // rebuilt (and so re-fetching the totals) whenever the filter changes.
   const appliedOrg = useRef('');
+  // The newest decisions read: an older filter's late answer must not replace it.
+  const pageRead = useRef(0);
   const [exclusions, setExclusions] = useState<OfferExclusion[]>([]);
   // The server pages this list; when it holds more than one page, say so rather
   // than present the newest page as the whole veto list.
@@ -71,6 +73,7 @@ export default function AdminOffersPage() {
 
   const load = useCallback(async () => {
     if (!isAuthenticated || !canRead) return;
+    const read = ++pageRead.current;
     try {
       const [offers, totals, list] = await Promise.all([
         api.listAdminOffers({ limit: 50, ...(appliedOrg.current ? { orgId: appliedOrg.current } : {}) }),
@@ -79,7 +82,7 @@ export default function AdminOffersPage() {
       ]);
       // A response without a body is a failed read, not an endless "loading".
       if (!offers.data || !totals.data) throw new Error('Could not load offer decisions');
-      setPage(offers.data);
+      if (read === pageRead.current) setPage(offers.data);
       setSummary(totals.data);
       setExclusions(list.data?.exclusions ?? []);
       setExclusionsTotal(list.data?.total ?? 0);
@@ -97,12 +100,15 @@ export default function AdminOffersPage() {
   const applyFilter = async () => {
     const orgId = orgFilter.trim().toLowerCase();
     appliedOrg.current = orgId;
+    const read = ++pageRead.current;
     try {
       const offers = await api.listAdminOffers({ limit: 50, ...(orgId ? { orgId } : {}) });
+      if (read !== pageRead.current) return;
       if (!offers.data) throw new Error('Could not load offer decisions');
       setPage(offers.data);
       setError(null);
     } catch (err) {
+      if (read !== pageRead.current) return;
       setError(formatError(err, 'Could not load offer decisions'));
     }
   };

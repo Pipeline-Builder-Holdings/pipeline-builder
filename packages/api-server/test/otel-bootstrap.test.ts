@@ -6,7 +6,7 @@
  * OTEL_TRACING_ENABLED=true; when on it registers the ESM hook (a hook that
  * cannot register degrades to no instrumentation, never a crash), starts the
  * SDK with the service identity + OTLP endpoint and fs spans disabled, and
- * shuts it down once on SIGTERM/SIGINT.
+ * publishes one shutdown for the server's own drain to call.
  */
 
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
@@ -31,8 +31,6 @@ jest.unstable_mockModule('@opentelemetry/auto-instrumentations-node', () => ({
 }));
 
 const env = { ...process.env };
-let onceSpy: ReturnType<typeof jest.spyOn>;
-const handlers: Record<string, () => void> = {};
 
 beforeEach(() => {
   jest.resetModules();
@@ -45,11 +43,9 @@ beforeEach(() => {
   register.mockReset();
   jest.spyOn(console, 'log').mockImplementation(() => undefined);
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-  onceSpy = jest.spyOn(process, 'once').mockImplementation(((event: string, fn: () => void) => { handlers[event] = fn; return process; }) as never);
 });
 afterEach(() => {
   process.env = env;
-  onceSpy.mockRestore();
   delete (globalThis as Record<symbol, unknown>)[Symbol.for('pipeline-builder.otel.shutdown')];
 });
 
@@ -67,7 +63,7 @@ describe('otel-bootstrap', () => {
     expect(start).toHaveBeenCalledTimes(1);
   });
 
-  it('starts the SDK with the service identity, endpoint and fs spans off; shuts down on a signal', async () => {
+  it('starts the SDK with the service identity, endpoint and fs spans off', async () => {
     process.env.OTEL_TRACING_ENABLED = 'true';
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://jaeger:4318/v1/traces';
     process.env.OTEL_SERVICE_NAME = 'plugin';
@@ -78,8 +74,6 @@ describe('otel-bootstrap', () => {
     expect(sdkOptions[0]).toMatchObject({ resource: { attributes: { 'service.name': 'plugin', 'service.namespace': 'pipeline-builder', 'deployment.environment': 'production' } } });
     expect(autoConfig[0]).toEqual({ '@opentelemetry/instrumentation-fs': { enabled: false } });
     expect(start).toHaveBeenCalledTimes(1);
-    handlers.SIGTERM!();
-    expect(shutdown).toHaveBeenCalledTimes(1);
   });
 
   it('falls back to SERVICE_NAME / the default endpoint, and survives an ESM hook that cannot register', async () => {
@@ -96,16 +90,22 @@ describe('otel-bootstrap', () => {
     expect(start).toHaveBeenCalledTimes(1);
   });
 
-  it('publishes ONE memoized shutdown that api-server can await, shared with the signal handlers', async () => {
-    // runServer's shutdown used to call a tracing shutdown that could never
-    // see this SDK, then process.exit(0) — killing the flush the SIGTERM
-    // handler had only started. The preload now publishes its shutdown so the
-    // server awaits it; a signal and the server share one SDK shutdown.
+  it('leaves the SDK running on a signal: the server shuts it down AFTER draining', async () => {
+    // A span that ends after the SDK's shutdown began is dropped, so a preload
+    // that flushed on SIGTERM itself lost every request finished in the drain.
+    process.env.OTEL_TRACING_ENABLED = 'true';
+    const listeners = () => process.listenerCount('SIGTERM') + process.listenerCount('SIGINT');
+    const before = listeners();
+    await import('../src/otel-bootstrap.js');
+    expect(listeners()).toBe(before);
+    expect(shutdown).not.toHaveBeenCalled();
+  });
+
+  it('publishes ONE memoized shutdown that api-server awaits', async () => {
     process.env.OTEL_TRACING_ENABLED = 'true';
     await import('../src/otel-bootstrap.js');
     const published = (globalThis as Record<symbol, unknown>)[Symbol.for('pipeline-builder.otel.shutdown')] as () => Promise<void>;
     expect(typeof published).toBe('function');
-    handlers.SIGTERM!();
     await published();
     await published();
     expect(shutdown).toHaveBeenCalledTimes(1);

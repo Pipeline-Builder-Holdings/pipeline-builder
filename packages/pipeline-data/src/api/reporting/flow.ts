@@ -36,9 +36,9 @@
 
 import { normalizeComputeType } from '@pipeline-builder/api-core';
 import { sql, type SQL } from 'drizzle-orm';
-import { bucketSeries, num, safeTz, securityRead, type SecurityBucket, type SecurityScope } from './security.js';
+import { bucketSeries, safeTz, securityRead, type SecurityBucket, type SecurityScope } from './security.js';
 import { assertReportInterval, periodBucket, terminalStatusList } from './sql-helpers.js';
-import { resultRows } from '../../database/pg-result.js';
+import { num, resultRows } from '../../database/pg-result.js';
 
 /** The org + window a flow read takes (the security / analytics scope shape). */
 export type FlowScope = SecurityScope;

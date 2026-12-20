@@ -23,6 +23,7 @@
  */
 
 import type { PluginContractValueType } from '@pipeline-builder/api-core';
+import { STEP_ENV_DOORS } from './metadata-config.js';
 import { merge } from './metadata-helpers.js';
 import type { MetaDataType } from './pipeline-types.js';
 import { parseBoolWord } from '../template/evaluator.js';
@@ -109,7 +110,8 @@ export function isContractValueOfType(value: unknown, type: ContractValueType): 
     case 'string':
       return true;
     case 'number':
-      return Number.isFinite(Number(raw));
+      // A blank is a missing number, not 0, as the evaluator reads it.
+      return raw.trim() !== '' && Number.isFinite(Number(raw));
     case 'bool':
       return parseBoolWord(raw) !== undefined;
     case 'json':
@@ -254,11 +256,6 @@ export function collectPluginSteps(props: unknown): PluginStepRef[] {
 // Step env assignments (the scan threshold floors read every door)
 // -----------------------------------------------------------------------------
 
-/** Metadata keys whose object value sets step env vars (CodeBuildStep action env, project env). */
-const ACTION_ENV_KEY = 'aws:cdk:pipelines:codebuildstep:env';
-const PROJECT_ENV_KEY = 'aws:cdk:codebuild:buildenvironment:environmentvariables';
-const STEP_BUILD_ENV_KEY = 'aws:cdk:pipelines:codebuildstep:buildenvironment';
-
 /** One value a pipeline's props set for a step's env var, and where. */
 export interface StepEnvAssignment {
   /** The props path that set it, e.g. `stages[0].steps[1].env` or `global`. */
@@ -286,11 +283,10 @@ const envVarValue = (v: unknown): unknown => (v && typeof v === 'object' && !Arr
  * Every value the props set for env var `key` on the step at `path` (`synth`
  * or `stages[i].steps[j]`), through each door synth reads: a non-namespaced
  * metadata key in `global` / `defaults.metadata` / the plugin reference's and
- * the step's metadata, those layers' `aws:cdk:pipelines:codebuildstep:env`,
- * `aws:cdk:codebuild:buildenvironment:environmentvariables` and
- * `aws:cdk:pipelines:codebuildstep:buildenvironment` `.environmentVariables`,
- * and the step's own `env`. In that order; which one wins at synth doesn't
- * matter to a floor, which every one of them must meet.
+ * the step's metadata, those layers' metadata env doors
+ * ({@link STEP_ENV_DOORS}, for either construct: which one a step is built as
+ * is not known here), and the step's own `env`. Which one wins at synth
+ * doesn't matter to a floor, which every one of them must meet.
  */
 export function stepEnvAssignments(props: unknown, path: string, key: string): StepEnvAssignment[] {
   const p = asRecord(props);
@@ -316,13 +312,12 @@ export function stepEnvAssignments(props: unknown, path: string, key: string): S
   for (const [where, raw] of layers) {
     const meta = asRecord(raw);
     if (Object.hasOwn(meta, key)) out.push({ where, value: meta[key] });
-    const action = objectOf(meta[ACTION_ENV_KEY]);
-    if (action && Object.hasOwn(action, key)) out.push({ where: `${where}["${ACTION_ENV_KEY}"]`, value: action[key] });
-    const project = objectOf(meta[PROJECT_ENV_KEY]);
-    if (project && Object.hasOwn(project, key)) out.push({ where: `${where}["${PROJECT_ENV_KEY}"]`, value: envVarValue(project[key]) });
-    const stepBuildEnv = objectOf(objectOf(meta[STEP_BUILD_ENV_KEY])?.environmentVariables);
-    if (stepBuildEnv && Object.hasOwn(stepBuildEnv, key)) {
-      out.push({ where: `${where}["${STEP_BUILD_ENV_KEY}"].environmentVariables`, value: envVarValue(stepBuildEnv[key]) });
+    for (const door of STEP_ENV_DOORS) {
+      const value = objectOf(meta[door.key]);
+      const vars = door.member ? objectOf(value?.[door.member]) : value;
+      if (vars && Object.hasOwn(vars, key)) {
+        out.push({ where: `${where}["${door.key}"]${door.member ? `.${door.member}` : ''}`, value: envVarValue(vars[key]) });
+      }
     }
   }
   const env = asRecord(step?.env);

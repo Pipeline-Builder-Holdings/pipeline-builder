@@ -16,7 +16,7 @@
  */
 import { QUOTA_RESET_DAYS, PLAN_TIERS, TIER_FEATURES, FEATURE_ADDONS, FEATURE_METADATA, SUPPORT_RESPONSE_TARGETS, VALID_TIERS, STANDARD_TIERS, SEAT_PACK_TIERS, envBool, envInt, envJson, envProblems, envStr, isValidFeatureFlag, isValidTier, type FeatureFlag, type PlanTier, type PlanTierLimits } from '@pipeline-builder/api-core';
 import type { BillingConfig, BillingPlanConfig, BundleConfig, ComboDiscountConfig } from './billing-types.js';
-import { snapUpPrice, volumeLineCreditCents } from '../helpers/price-rounding.js';
+import { snapUpPrice, volumeDiscountPct, volumeLineCreditCents } from '../helpers/price-rounding.js';
 
 /** Per-unit quota deltas for a bundle — keys constrained to real quota fields
  *  (matches `BundleConfig.grants`), so a typo'd dimension fails to compile. */
@@ -418,16 +418,6 @@ export function assertCombosValid(combos: ComboDiscountConfig[], bundles: Bundle
   }
 }
 
-/** The volume-discount percent applying to `quantity` units of a bundle — the
- *  highest `volumeTiers` entry whose `minQuantity ≤ quantity`, else 0. Mirrors
- *  `volumeDiscountPct` in api/billing's combo-pricing (which can't be imported the
- *  other way); the combo credit math and this guardrail MUST use the same basis. */
-function volumeDiscountPctAt(bundle: BundleConfig | undefined, quantity: number): number {
-  let pct = 0;
-  for (const t of bundle?.volumeTiers ?? []) if (quantity >= t.minQuantity) pct = t.discountPercent;
-  return pct;
-}
-
 /**
  * Guardrail: a combo whose combined price is ≥ its minimum-composition basket grants
  * no credit (the credit clamps to $0) and is silently inert. Warn loudly instead so a
@@ -445,7 +435,7 @@ function warnOnNonDiscountCombos(combos: ComboDiscountConfig[], bundles: BundleC
         const b = byId.get(id);
         const qty = combo.minQuantities?.[id] ?? 1;
         const gross = (b?.prices[interval] ?? 0) * qty;
-        return s + gross - volumeLineCreditCents(gross, volumeDiscountPctAt(b, qty));
+        return s + gross - volumeLineCreditCents(gross, volumeDiscountPct(b, qty));
       }, 0);
       if (combo.prices[interval] >= basket) {
         // eslint-disable-next-line no-console

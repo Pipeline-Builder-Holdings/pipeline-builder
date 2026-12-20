@@ -33,9 +33,9 @@
 
 import type { WeekStart } from '@pipeline-builder/api-core';
 import { sql } from 'drizzle-orm';
-import { asOfFor, bucketSeries, num, safeTz, securityRead, type SecurityBucket, type SecurityScope } from './security.js';
+import { asOfFor, bucketSeries, safeTz, securityRead, type SecurityBucket, type SecurityScope } from './security.js';
 import { assertReportInterval, periodBucket } from './sql-helpers.js';
-import { resultRows } from '../../database/pg-result.js';
+import { num, resultRows } from '../../database/pg-result.js';
 
 /** One bucket of the compliance trend. */
 export interface ComplianceTrendPoint {

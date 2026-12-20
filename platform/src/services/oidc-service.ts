@@ -32,7 +32,7 @@ import jwt from 'jsonwebtoken';
 import { ACCOUNT_EMAIL_UNVERIFIED, SSO_SUPERADMIN_REFUSED, SSO_SUPERADMIN_REFUSED_ERROR } from './auth-errors.js';
 import { JIT_NOT_MEMBER, JIT_SEAT_LIMIT } from './idp-mapping-errors.js';
 import { config } from '../config/index.js';
-import { extractGroupClaim } from '../helpers/idp-claims.js';
+import { emailDomainAllowed, extractGroupClaim } from '../helpers/idp-claims.js';
 import { PKCE_METHOD_S256, createCodeVerifier, pkceAuthorizeParams } from '../helpers/pkce.js';
 import { GOOGLE_DISCOVERY_URL, isCustomGoogleDiscoveryUrl, isReservedDiscoveryUrl, isReservedIssuer } from '../helpers/reserved-issuers.js';
 import { countBestEffort } from '../observability/count.js';
@@ -107,6 +107,10 @@ interface Jwk {
 
 interface CachedDoc<T> { value: T; fetchedAt: number }
 
+/** Entries kept per cache. The keys are admin-supplied URLs, so an unbounded
+ *  map would grow with every URL any org ever tried. */
+const MAX_CACHED_DOCS = 500;
+
 const discoveryCache = new Map<string, CachedDoc<DiscoveryDoc>>();
 const jwksCache = new Map<string, CachedDoc<Jwk[]>>();
 
@@ -139,50 +143,68 @@ function discoveryFailed(stage: 'discovery' | 'jwks', reason: 'fetch' | 'status'
   return new Error('OIDC_DISCOVERY_FAILED');
 }
 
-async function fetchDiscovery(discoveryUrl: string): Promise<DiscoveryDoc> {
-  const url = wellKnownUrl(discoveryUrl);
-  const cached = discoveryCache.get(url);
-  if (cached && Date.now() - cached.fetchedAt < DOC_CACHE_TTL_MS) return cached.value;
-
-  let res: SafeFetchResponse;
-  try {
-    // SSRF: `discoveryUrl` is admin-supplied, so an org-admin/superadmin could
-    // otherwise point it at 169.254.169.254 or an internal service. safeFetch
-    // rejects non-https / private / loopback / link-local hosts, PINS the vetted
-    // address into the socket (no re-resolve window) and refuses redirects.
-    res = await safeFetch(url, { headers: { Accept: 'application/json' } });
-  } catch (err) {
-    logger.warn('OIDC discovery fetch failed', { url, error: errorMessage(err) });
-    throw discoveryFailed('discovery', 'fetch');
-  }
-  if (!res.ok || res.redirected) throw discoveryFailed('discovery', 'status');
-  const doc = res.json() as Partial<DiscoveryDoc>;
-  if (!doc.issuer || !doc.authorization_endpoint || !doc.token_endpoint || !doc.jwks_uri) {
-    throw discoveryFailed('discovery', 'invalid');
-  }
-  const value = doc as DiscoveryDoc;
-  discoveryCache.set(url, { value, fetchedAt: Date.now() });
-  return value;
-}
-
-async function fetchJwks(jwksUri: string, force = false): Promise<Jwk[]> {
-  const cached = jwksCache.get(jwksUri);
+/**
+ * One IdP document, from the cache or fetched. Every failure — unreachable,
+ * non-2xx, a body that is not JSON, JSON that is not the document — is counted
+ * and thrown as the typed error. The body is as untrusted as the host: a login
+ * or maintenance page answers 200 with HTML.
+ *
+ * SSRF: the URL is admin-supplied (or comes from a document that was), so it
+ * could point at 169.254.169.254 or an internal service. safeFetch rejects
+ * non-https / private / loopback / link-local hosts, PINS the vetted address
+ * into the socket (no re-resolve window) and refuses redirects.
+ */
+async function fetchIdpDocument<T>(
+  stage: 'discovery' | 'jwks',
+  url: string,
+  cache: Map<string, CachedDoc<T>>,
+  parse: (body: Record<string, unknown>) => T | null,
+  force = false,
+): Promise<T> {
+  const cached = cache.get(url);
   if (!force && cached && Date.now() - cached.fetchedAt < DOC_CACHE_TTL_MS) return cached.value;
 
   let res: SafeFetchResponse;
   try {
-    // The jwks_uri comes from the (admin-supplied) discovery document, so it is
-    // equally untrusted — same pinned, redirect-refusing fetch.
-    res = await safeFetch(jwksUri, { headers: { Accept: 'application/json' } });
+    res = await safeFetch(url, { headers: { Accept: 'application/json' } });
   } catch (err) {
-    logger.warn('OIDC JWKS fetch failed', { jwksUri, error: errorMessage(err) });
-    throw discoveryFailed('jwks', 'fetch');
+    logger.warn('OIDC document fetch failed', { stage, url, error: errorMessage(err) });
+    throw discoveryFailed(stage, 'fetch');
   }
-  if (!res.ok || res.redirected) throw discoveryFailed('jwks', 'status');
-  const body = res.json() as { keys?: Jwk[] };
-  const keys = Array.isArray(body.keys) ? body.keys : [];
-  jwksCache.set(jwksUri, { value: keys, fetchedAt: Date.now() });
-  return keys;
+  if (!res.ok || res.redirected) throw discoveryFailed(stage, 'status');
+
+  const value = parse(jsonObject(res));
+  if (value === null) throw discoveryFailed(stage, 'invalid');
+
+  // Re-inserted so the map stays oldest-first: the first key is the one to drop.
+  cache.delete(url);
+  if (cache.size >= MAX_CACHED_DOCS) cache.delete(cache.keys().next().value!);
+  cache.set(url, { value, fetchedAt: Date.now() });
+  return value;
+}
+
+/** A response body as a JSON object; `{}` when it is anything else. */
+function jsonObject(res: SafeFetchResponse): Record<string, unknown> {
+  try {
+    const body: unknown = res.json();
+    return body !== null && typeof body === 'object' ? body as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+function fetchDiscovery(discoveryUrl: string): Promise<DiscoveryDoc> {
+  return fetchIdpDocument('discovery', wellKnownUrl(discoveryUrl), discoveryCache, (body) => {
+    const doc = body as Partial<DiscoveryDoc>;
+    return doc.issuer && doc.authorization_endpoint && doc.token_endpoint && doc.jwks_uri ? doc as DiscoveryDoc : null;
+  });
+}
+
+function fetchJwks(jwksUri: string, force = false): Promise<Jwk[]> {
+  return fetchIdpDocument('jwks', jwksUri, jwksCache, (body) => {
+    const { keys } = body as { keys?: Jwk[] };
+    return Array.isArray(keys) ? keys : null;
+  }, force);
 }
 
 /**
@@ -431,8 +453,7 @@ export async function exchangeAndValidate(
     logger.warn('OIDC token exchange request failed', { orgId: cfg.orgId, error: errorMessage(err) });
     throw new Error('OIDC_TOKEN_EXCHANGE_FAILED');
   }
-  let tokenBody: { id_token?: string } = {};
-  try { tokenBody = tokenRes.json(); } catch { /* non-JSON body → treated as a failed exchange below */ }
+  const tokenBody = jsonObject(tokenRes) as { id_token?: string };
   if (!tokenRes.ok || tokenRes.redirected || !tokenBody.id_token) throw new Error('OIDC_TOKEN_EXCHANGE_FAILED');
 
   // 2. Validate the id_token: alg allow-list → JWKS signature → iss/aud/exp → nonce.
@@ -477,11 +498,7 @@ export async function exchangeAndValidate(
   //    callback then admits only EXISTING members unless the email's domain is
   //    verified by the org (see `mayAutoProvisionMembership`). Without this the
   //    field the model advertises as an access control would be inert.
-  if (cfg.allowedEmailDomains.length > 0) {
-    const domain = email.split('@').pop() ?? '';
-    const allowed = cfg.allowedEmailDomains.map(d => d.toLowerCase().trim().replace(/^@/, ''));
-    if (!domain || !allowed.includes(domain)) throw new Error('OIDC_EMAIL_DOMAIN_NOT_ALLOWED');
-  }
+  if (!emailDomainAllowed(email, cfg.allowedEmailDomains)) throw new Error('OIDC_EMAIL_DOMAIN_NOT_ALLOWED');
 
   // 6. Groups for JIT Role mapping. Read from the org's configured claim
   //    name off the SAME verified claim set — never from the userinfo endpoint or

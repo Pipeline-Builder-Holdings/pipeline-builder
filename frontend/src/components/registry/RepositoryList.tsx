@@ -10,6 +10,7 @@ import { ChevronRight, ChevronDown, Boxes, Trash2 } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { ResourceList } from '@/components/ui/ResourceList';
 import type { RegistryRepoGroup } from '@/types';
+import { isAppendOnlyRepo } from './append-only';
 
 interface RepositoryListProps {
   groups: RegistryRepoGroup[];
@@ -28,7 +29,8 @@ interface RepositoryListProps {
   /**
    * Holds `registry:purge`. Pruning a whole repository is the widest-blast
    * registry action there is, so it stays superadmin-only and the control is
-   * absent — not disabled — for anyone browsing with `registry:read`.
+   * absent — not disabled — for anyone browsing with `registry:read`, and on a
+   * `public/` repository, which nobody may delete.
    */
   canPurge: boolean;
 }
@@ -178,7 +180,7 @@ export const RepositoryList = forwardRef<RepositoryListHandle, RepositoryListPro
                     >
                       {r.name}
                     </button>
-                    {canPurge && (
+                    {canPurge && !isAppendOnlyRepo(r.name) && (
                       <button
                         onClick={(e) => { e.stopPropagation(); onDelete(r.name); }}
                         title={`Delete repository ${r.name}`}

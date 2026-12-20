@@ -129,7 +129,8 @@ export class StreamingClient extends RequestClient {
     }
 
     if (!response.ok || !response.body) {
-      const data = await response.json().catch(() => ({ message: 'Stream failed' }));
+      arm(config.apiRequestTimeoutMs); // a refusal's body can stall like its headers
+      const data = await response.json().catch(() => ({ message: 'Stream failed' })).finally(disarm);
       // Step-up rejection: a refresh won't help — re-prompt (mirrors request()).
       if (response.status === 401 && isStepUpErrorCode(data.code)) {
         if (typeof window !== 'undefined') {

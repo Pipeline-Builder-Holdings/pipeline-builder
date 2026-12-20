@@ -35,6 +35,7 @@ import {
   type AiReportFeature,
   type AiUsageInterval,
   type WeekStart,
+  isDuplicateKeyError,
 } from '@pipeline-builder/api-core';
 import type { PipelineStage } from 'mongoose';
 import { config } from '../config.js';
@@ -44,7 +45,6 @@ import { toOrgId } from '../helpers/org-id.js';
 import { AiDraftOutcomeBucket, AiDraftOutcomeReceipt } from '../models/ai-draft-outcome.js';
 import { Organization } from '../models/organization.js';
 import { UsageBucket } from '../models/usage-bucket.js';
-
 
 /** Most teams one rollup lists (largest first). */
 const MAX_TEAMS = 500;
@@ -170,7 +170,7 @@ export async function recordDraftOutcome(input: { orgId: string; rootOrgId: stri
   try {
     await AiDraftOutcomeReceipt.create({ _id: input.outcomeId, at: new Date() });
   } catch (err) {
-    if ((err as { code?: number }).code === 11000) return false;
+    if (isDuplicateKeyError(err)) return false;
     throw err;
   }
   try {

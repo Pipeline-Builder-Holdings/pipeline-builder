@@ -18,11 +18,10 @@
  * token resize the primary; the alert names are a closed set this file owns.
  */
 
-import { createLogger, sendError, sendSuccess, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
+import { createLogger, sendSuccess, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
 import { config } from '../config/index.js';
-import { authenticateAlertmanager } from '../helpers/alertmanager-auth.js';
-import { webhookAlerts } from '../helpers/alertmanager-payload.js';
 import { recordAuditEvent } from '../helpers/audit.js';
+import { acceptAutoscaleWebhook, countOutcomes } from '../helpers/autoscale-webhook.js';
 import { withController } from '../helpers/controller-helper.js';
 import { incCounter } from '../observability/metrics.js';
 import { scaleRung, type Direction, type RungResult, type Workload } from '../services/postgres-rung.js';
@@ -49,18 +48,9 @@ const ACTIONABLE: Record<string, { workload: Workload; direction: Direction }> =
 };
 
 export const postgresRungWebhook = withController('Postgres rung scaling', async (req, res) => {
-  const auth = authenticateAlertmanager('platform', req);
-  if (!auth.ok) {
-    if (auth.reason !== 'no-instances') {
-      logger.warn('Postgres rung webhook rejected', { reason: auth.reason });
-    }
-    return sendError(res, auth.status, auth.message);
-  }
-
-  const alerts = webhookAlerts(req.body);
-  if (!alerts) {
-    return sendError(res, 400, 'Invalid webhook payload');
-  }
+  const call = acceptAutoscaleWebhook(req, res, logger, 'Postgres rung webhook rejected');
+  if (!call) return;
+  const { instanceId, alerts } = call;
 
   // Collapse the batch to at most ONE decision per workload, and let UP win.
   //
@@ -98,7 +88,7 @@ export const postgresRungWebhook = withController('Postgres rung scaling', async
     if (result.outcome === 'scaled' || result.outcome === 'error') {
       recordAuditEvent({
         action: 'observability.postgres.rung',
-        actorId: `alertmanager:${auth.instance.id}`,
+        actorId: `alertmanager:${instanceId}`,
         orgId: SYSTEM_ORG_ID,
         targetType: 'postgres-workload',
         targetId: `${namespace}/${result.workload}`,
@@ -114,12 +104,8 @@ export const postgresRungWebhook = withController('Postgres rung scaling', async
     }
   }
 
-  const summary = results.reduce<Record<string, number>>((acc, r) => {
-    acc[r.outcome] = (acc[r.outcome] ?? 0) + 1;
-    return acc;
-  }, {});
   logger.info('Postgres rung scaling processed', {
-    instance: auth.instance.id, considered: decisions.size, ignored, ...summary,
+    instance: instanceId, considered: decisions.size, ignored, ...countOutcomes(results),
   });
   sendSuccess(res, 200, { considered: decisions.size, ignored, results });
 });

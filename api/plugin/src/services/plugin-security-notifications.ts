@@ -534,11 +534,32 @@ export async function pipelineOwnerRecipients(prefs: SecurityPrefs): Promise<Eco
   return rules;
 }
 
+/** The webhook `type` of each notice — the one place an event is tied to its type. */
+const SECURITY_WEBHOOK_TYPES = {
+  N30: 'plugin.version.blocked',
+  N31: 'plugin.rescan.findings',
+  N32: 'pipeline.plugin.vulnerable',
+  N33: 'pipeline.vuln.acceptance_lapsed',
+  N36: 'plugin.remediation.published',
+  N37: 'plugin.remediation.rollout',
+  N38: 'pipeline.remediation.rolled_back',
+  N39: 'plugin.remediation.owner_request',
+  test: 'plugin.security_notifications.test',
+} as const;
+type SecurityWebhookEvent = keyof typeof SECURITY_WEBHOOK_TYPES;
+
+/** What can find a pipeline on a vulnerable version, as N32 words it. `removal`: someone tried to delete the version, and the pipeline holds it. */
+const PIPELINE_VULNERABLE_TRIGGERS = {
+  'lookup': 'Synth',
+  'runtime-check': 'A runtime check',
+  'removal': 'A removal attempt',
+} as const;
+type PipelineVulnerableTrigger = keyof typeof PIPELINE_VULNERABLE_TRIGGERS;
+
 /** What a security webhook receives. */
 export interface SecurityWebhookPayload {
-  event: 'N30' | 'N31' | 'N32' | 'N33' | 'N36' | 'N37' | 'N38' | 'N39' | 'test';
-  type: 'plugin.version.blocked' | 'plugin.rescan.findings' | 'pipeline.plugin.vulnerable' | 'pipeline.vuln.acceptance_lapsed' | 'plugin.security_notifications.test'
-    | 'plugin.remediation.published' | 'plugin.remediation.rollout' | 'pipeline.remediation.rolled_back' | 'plugin.remediation.owner_request';
+  event: SecurityWebhookEvent;
+  type: (typeof SECURITY_WEBHOOK_TYPES)[SecurityWebhookEvent];
   orgId: string;
   plugin: string | null;
   version: string | null;
@@ -565,7 +586,7 @@ export interface SecurityWebhookPayload {
   stepKey?: string;
   severity?: VulnSeverity;
   warnings?: Array<{ code: string; severity: VulnSeverity; message: string }>;
-  trigger?: 'lookup' | 'runtime-check' | 'removal';
+  trigger?: PipelineVulnerableTrigger;
   /** N33: the acceptances that lapsed. */
   acceptances?: Array<{ exposureId: string; pipelineId: string; plugin: string; version: string; imageDigest: string | null; acceptedUntil: string | null; triagedBy: string | null; reason: string | null }>;
   /** N36–N39: the remediation (ids, versions, stage and counts only — never a patch, source or log text). */
@@ -602,8 +623,11 @@ export function setSecurityWebhookSenderForTests(sender?: SecurityWebhookSender)
   webhookSender = sender ?? liveWebhookSender;
 }
 
-export async function sendWebhook(prefs: SecurityPrefs, payload: SecurityWebhookPayload): Promise<{ ok: boolean; code?: number; error?: string } | null> {
+/** Send one notice to the org's webhook, if it has one. The payload's `type` is the event's ({@link SECURITY_WEBHOOK_TYPES}). Never throws. */
+export async function sendWebhook(prefs: SecurityPrefs, notice: Omit<SecurityWebhookPayload, 'type'>): Promise<{ ok: boolean; code?: number; error?: string } | null> {
   if (!prefs.webhookUrl) return null;
+  const { event, ...rest } = notice;
+  const payload: SecurityWebhookPayload = { event, type: SECURITY_WEBHOOK_TYPES[event], ...rest };
   try {
     const result = await webhookSender(prefs.webhookUrl, await webhookSecretOf(prefs), payload);
     incCounter('plugin_security_webhooks_total', { event: payload.event, outcome: result.ok ? 'delivered' : 'failed' });
@@ -657,7 +681,6 @@ export async function notifyVersionBlocked(n: BlockedVersionNotice): Promise<voi
     await sendRelay('N30', await recipientsFor(prefs, n.uploaderId), { subject, text }, { immediate: true });
     await sendWebhook(prefs, {
       event: 'N30',
-      type: 'plugin.version.blocked',
       orgId: n.orgId,
       plugin: n.plugin,
       version: n.version,
@@ -679,21 +702,29 @@ export async function notifyVersionBlocked(n: BlockedVersionNotice): Promise<voi
 
 /** Remembers which (version, finding) pairs were already notified (N31). */
 export interface NoticeDedupeStore {
-  /** The members of `members` not seen before under `key` (and remembers them). Throws when the store is down. */
-  claimNew(key: string, members: readonly string[], ttlMs: number): Promise<string[]>;
+  /**
+   * The members of `members` not seen before under `key` (and remembers them).
+   * `window` says what `ttlMs` counts from: `sliding` (default) the latest
+   * claim, so a key still being asked about is never forgotten; `fixed` the
+   * first one, so the notice goes out again once the window ends however often
+   * it was asked for meanwhile. Throws when the store is down.
+   */
+  claimNew(key: string, members: readonly string[], ttlMs: number, window?: 'sliding' | 'fixed'): Promise<string[]>;
   /** Forget `members` under `key` (a claimed notice that was not sent after all). */
   release?(key: string, members: readonly string[]): Promise<void>;
 }
 
 const redisDedupe: NoticeDedupeStore = {
-  async claimNew(key, members, ttlMs) {
+  async claimNew(key, members, ttlMs, window = 'sliding') {
     const { getHealthRedisConnection } = await import('../queue/connections.js');
     const redis = getHealthRedisConnection();
     const fresh: string[] = [];
     for (const m of members) {
       if (await redis.sadd(key, m) === 1) fresh.push(m);
     }
-    if (members.length > 0) await redis.pexpire(key, ttlMs);
+    // A fixed window is set once: renewing it on every claim would keep a key
+    // that is asked about more often than `ttlMs` alive forever.
+    if (members.length > 0 && (window === 'sliding' || await redis.pttl(key) < 0)) await redis.pexpire(key, ttlMs);
     return fresh;
   },
   async release(key, members) {
@@ -831,7 +862,6 @@ export async function notifyRescanFindings(n: RescanFindingsNotice): Promise<num
       const relayed = await sendRelay('N31', recipients, { subject, text: orgText }, opts);
       await sendWebhook(prefs, {
         event: 'N31',
-        type: 'plugin.rescan.findings',
         orgId: target.orgId,
         plugin: n.plugin,
         version: n.version,
@@ -935,8 +965,7 @@ export interface PipelineVulnerableNotice {
   /** The warnings at `error` or louder. */
   warnings: Array<{ code: string; severity: VulnSeverity; message: string }>;
   suggestedVersion?: string | null;
-  /** `removal`: someone tried to delete the version, and this pipeline is what holds it. */
-  trigger: 'lookup' | 'runtime-check' | 'removal';
+  trigger: PipelineVulnerableTrigger;
 }
 
 /**
@@ -954,7 +983,7 @@ export async function notifyPipelineVulnerable(n: PipelineVulnerableNotice): Pro
     if (!prefs.notifyPipelineOwners) return;
     let fresh: string[];
     try {
-      fresh = await dedupe.claimNew(dedupeKey, [n.severity], N32_DEDUPE_TTL_MS);
+      fresh = await dedupe.claimNew(dedupeKey, [n.severity], N32_DEDUPE_TTL_MS, 'fixed');
       claimed = fresh;
     } catch (err) {
       logger.warn('N32 dedupe store unavailable; notifying anyway', { pipelineId: n.pipelineId, error: errorMessage(err) });
@@ -967,8 +996,7 @@ export async function notifyPipelineVulnerable(n: PipelineVulnerableNotice): Pro
     const pipeline = n.pipelineName ?? n.pipelineId;
     const ref = `${n.plugin}@${n.version}`;
     const subject = `Pipeline ${pipeline} runs a vulnerable plugin (${n.severity}): ${ref}`;
-    const what = n.trigger === 'lookup' ? 'Synth' : n.trigger === 'runtime-check' ? 'A runtime check' : 'A removal attempt';
-    const text = `${what} of pipeline ${pipeline}: step ${n.stepKey} runs ${ref}, graded ${n.severity.toUpperCase()}. `
+    const text = `${PIPELINE_VULNERABLE_TRIGGERS[n.trigger]} of pipeline ${pipeline}: step ${n.stepKey} runs ${ref}, graded ${n.severity.toUpperCase()}. `
       + (n.trigger === 'removal' ? 'The version cannot be deleted while this pipeline uses it. ' : '')
       + 'The pipeline is not stopped — vulnerability findings never block a pipeline — so this is the signal to act on.\n\n'
       + n.warnings.map((w) => `  • [${w.severity}] ${w.message}`).join('\n')
@@ -976,7 +1004,6 @@ export async function notifyPipelineVulnerable(n: PipelineVulnerableNotice): Pro
     const relayed = await sendRelay('N32', await pipelineOwnerRecipients(prefs), { subject, text }, { immediate: true });
     await sendWebhook(prefs, {
       event: 'N32',
-      type: 'pipeline.plugin.vulnerable',
       orgId: n.orgId,
       plugin: n.plugin,
       version: n.version,
@@ -1043,7 +1070,6 @@ export async function notifyAcceptancesLapsed(lapsed: readonly LapsedAcceptanceN
       const relayed = await sendRelay('N33', recipients, { subject, text }, { immediate: true });
       await sendWebhook(prefs, {
         event: 'N33',
-        type: 'pipeline.vuln.acceptance_lapsed',
         orgId,
         plugin: null,
         version: null,
@@ -1092,7 +1118,7 @@ export async function sendTestNotice(orgId: string, userId: string): Promise<Tes
   const recipients = await recipientsFor(prefs, userId);
   const relay = await sendRelay('N30', recipients, { subject, text }, { immediate: true });
   const webhook = await sendWebhook(prefs, {
-    event: 'test', type: 'plugin.security_notifications.test', orgId, plugin: null, version: null, subject, text, occurredAt: new Date().toISOString(),
+    event: 'test', orgId, plugin: null, version: null, subject, text, occurredAt: new Date().toISOString(),
   });
   const externalEmail: TestSendResult['externalEmail'] = recipients.some((r) => r.kind === 'address')
     ? 'sent' : prefs.externalEmailEnc ? 'pending' : 'none';

@@ -53,6 +53,12 @@ describe('classifyFailure', () => {
     expect(classifyFailure({ status: 'SUCCEEDED', failureCode: 'PLUGIN_DELETED' })).toBeNull();
   });
 
+  it('tells an integration test from a unit test by its action name, though both names contain "test"', () => {
+    expect(of('3 tests failed', { actionName: 'integration-test' })).toBe('integration_test');
+    expect(of('1 test failed', { actionName: 'e2e-tests' })).toBe('integration_test');
+    expect(of('3 tests failed', { actionName: 'unit-test' })).toBe('unit_test');
+  });
+
   // ── The taxonomy, as real messages ────────────────────────────────────────
 
   it.each([

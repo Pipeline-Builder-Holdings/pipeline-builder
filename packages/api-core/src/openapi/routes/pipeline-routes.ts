@@ -1,117 +1,116 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { registry } from '../registry.js';
+import { BEARER_AUTH, registerPath } from '../operations.js';
 
 const tags = ['Pipelines'];
-const auth = [{ bearerAuth: [] }];
 
 export function registerPipelineRoutes(): void {
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/pipelines',
     summary: 'List pipelines',
     description: 'List pipelines with pagination, filtering, and sorting.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Paginated list of pipelines' }, 401: { description: 'Unauthorized' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/pipelines/find',
     summary: 'Find a single pipeline',
     description: 'Find a single pipeline matching the query filters.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Pipeline found' }, 404: { description: 'Not found' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/pipelines/{id}',
     summary: 'Get pipeline by ID',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Pipeline details' }, 404: { description: 'Not found' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/pipelines/{id}/scorecard',
     summary: 'Get a pipeline maturity scorecard',
     description: 'Per-pipeline maturity scorecard blending compliance posture with DORA performance bands into a 0–100 score and letter grade. Requires the `advanced_reporting` feature.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Scorecard' }, 403: { description: 'Feature not enabled' }, 404: { description: 'Not found' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/pipelines/scorecard',
     summary: 'Org-wide scorecard roll-up (software-health leaderboard)',
     description: 'Grades every pipeline in the organization and returns a ranked leaderboard plus aggregate stats (pipeline count, average score, grade distribution). Bounded per request. Requires the `advanced_reporting` feature.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Org-wide scorecard roll-up' }, 403: { description: 'Feature not enabled' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/pipelines',
     summary: 'Create a pipeline',
     description: 'Create a new pipeline configuration. Checks pipeline quota.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 201: { description: 'Pipeline created' }, 400: { description: 'Validation error' }, 429: { description: 'Quota exceeded' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'put',
     path: '/pipelines/{id}',
     summary: 'Update a pipeline',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Pipeline updated' }, 404: { description: 'Not found' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'delete',
     path: '/pipelines/{id}',
     summary: 'Delete a pipeline',
     description: 'Soft-delete a pipeline by setting isActive to false.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Pipeline deleted' }, 404: { description: 'Not found' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/pipelines/providers',
     summary: 'List AI providers',
     description: 'List AI providers for pipeline generation: the Platform model (`platform-bedrock`), and `default`: `{ provider, model, window }` — the Platform model when it can serve right now, else null (disabled, outside its schedule window, or not configured), in which case a request must name a provider and key (409 `AI_PROVIDER_REQUIRED` otherwise) — and `window`: `{ state, message, resumesAt, closesAt }` with `state` one of `disabled` | `always-on` | `open` | `closed`, `resumesAt` (closed) and `closesAt` (open) ISO instants a picker times its edges by. A client must follow `default` and never pick an org key implicitly.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'List of available AI providers with models' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/pipelines/generate',
     summary: 'Generate pipeline via AI',
     description: 'Generate a BuilderProps configuration from a natural language prompt. Returns the complete result when done.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Generated pipeline configuration' }, 400: { description: 'Validation error' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/pipelines/generate/stream',
     summary: 'Stream pipeline generation via AI',
     description: 'Generate a BuilderProps configuration from a natural language prompt. Streams partial results as SSE events.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'SSE event stream of partial pipeline objects' }, 400: { description: 'Validation error' } },
   });
 }

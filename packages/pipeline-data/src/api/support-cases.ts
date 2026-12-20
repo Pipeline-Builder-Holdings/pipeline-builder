@@ -11,7 +11,7 @@
  * the workflow axis: identity, status, ownership and the response clock.
  */
 
-import { LIVE_SUPPORT_CASE_STATUSES, SUPPORT_RESPONSE_CLOCK_STATUSES, type SupportCaseStatus } from '@pipeline-builder/api-core';
+import { LIVE_SUPPORT_CASE_STATUSES, SUPPORT_CASE_STATUSES, SUPPORT_RESPONSE_CLOCK_STATUSES, type SupportCaseStatus } from '@pipeline-builder/api-core';
 import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, not, sql, type SQL } from 'drizzle-orm';
 import { CURSOR_SORT_KEY, decodeCursor, encodeCursor, isCastableTo, keysetAfter } from './keyset-cursor.js';
 import { schema } from '../database/drizzle-schema.js';
@@ -20,6 +20,18 @@ import { runWithTenantContext, withTenantTx } from '../database/tenancy.js';
 
 /** The statuses the staff queue asks about — the ones still on us, with the response clock running. */
 export const QUEUE_STATUSES: readonly SupportCaseStatus[] = SUPPORT_RESPONSE_CLOCK_STATUSES;
+
+/** The statuses a finished case can be in: every one that is not live. */
+const FINISHED_STATUSES: readonly SupportCaseStatus[] = SUPPORT_CASE_STATUSES
+  .filter((s) => !(LIVE_SUPPORT_CASE_STATUSES as readonly SupportCaseStatus[]).includes(s));
+
+/** When, and by whom, a case finished: the FIRST finish stands (a resolve, then a close). */
+function finishedStamp(now: Date, actorId: string): { closedAt: SQL; closedBy: SQL } {
+  return {
+    closedAt: sql`COALESCE(${schema.supportCase.closedAt}, ${now.toISOString()}::timestamptz)`,
+    closedBy: sql`COALESCE(${schema.supportCase.closedBy}, ${actorId})`,
+  };
+}
 
 /** What opening a case needs. `level` is frozen onto the row at open. */
 export interface OpenCaseInput {
@@ -342,7 +354,6 @@ export async function setCaseStatus(
 ): Promise<SupportCase | null> {
   const now = new Date();
   const entering = status === 'awaiting_customer';
-  const closing = status === 'closed' || status === 'resolved';
   const rows = await withTenantTx((tx) => tx
     .update(schema.supportCase)
     .set({
@@ -354,7 +365,8 @@ export async function setCaseStatus(
       awaitingTotalSeconds: entering
         ? schema.supportCase.awaitingTotalSeconds
         : sql`${schema.supportCase.awaitingTotalSeconds} + COALESCE(EXTRACT(EPOCH FROM (${now.toISOString()}::timestamptz - ${schema.supportCase.awaitingSince}))::int, 0)`,
-      ...(closing ? { closedAt: now, closedBy: actorId } : { closedAt: null, closedBy: null }),
+      // Closing an already-RESOLVED case keeps when, and by whom, it finished.
+      ...(FINISHED_STATUSES.includes(status) ? finishedStamp(now, actorId) : { closedAt: null, closedBy: null }),
     })
     .where(and(
       eq(schema.supportCase.id, caseId),
@@ -460,8 +472,7 @@ export async function closeCases(caseIds: readonly string[], actorId: string): P
       status: 'closed',
       // A RESOLVED case was already stamped closed by `setCaseStatus`; keep
       // that instant and actor rather than moving them to this bulk action.
-      closedAt: sql`COALESCE(${schema.supportCase.closedAt}, ${now.toISOString()}::timestamptz)`,
-      closedBy: sql`COALESCE(${schema.supportCase.closedBy}, ${actorId})`,
+      ...finishedStamp(now, actorId),
       updatedBy: actorId,
       updatedAt: now,
       awaitingSince: null,
@@ -577,7 +588,7 @@ export async function rateCase(
       isNull(schema.supportCase.deletedAt),
       // Terminal only. `resolved` counts: we have claimed a fix, so the
       // customer is in a position to say whether it was one.
-      inArray(schema.supportCase.status, ['resolved', 'closed']),
+      inArray(schema.supportCase.status, [...FINISHED_STATUSES]),
     ))
     .returning({ id: schema.supportCase.id }));
   return rows.length > 0;

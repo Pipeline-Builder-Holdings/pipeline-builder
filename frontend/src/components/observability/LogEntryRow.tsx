@@ -18,21 +18,14 @@ import { normalizeLevel, type LogEntry, type LogLevel } from '@/types/logs';
  * row is a monospace line with a severity rail rather than a set of columns.
  */
 
-const RAIL: Record<LogLevel | 'unknown', string> = {
-  error: 'bg-red-500',
-  warn: 'bg-amber-500',
-  info: 'bg-emerald-500',
-  debug: 'bg-gray-400',
-  unknown: 'bg-gray-300 dark:bg-gray-600',
-};
-
-const LEVEL_TEXT: Record<LogLevel | 'unknown', string> = {
-  error: 'text-danger',
-  warn: 'text-warning',
-  info: 'text-success',
-  debug: 'text-fg-muted',
-  unknown: 'text-fg-muted',
-};
+/** The severity rail and level-word tints, per level. */
+const LEVEL_STYLE = {
+  error: { rail: 'bg-red-500', text: 'text-danger' },
+  warn: { rail: 'bg-amber-500', text: 'text-warning' },
+  info: { rail: 'bg-emerald-500', text: 'text-success' },
+  debug: { rail: 'bg-gray-400', text: 'text-fg-muted' },
+  unknown: { rail: 'bg-gray-300 dark:bg-gray-600', text: 'text-fg-muted' },
+} as const satisfies Record<LogLevel | 'unknown', { rail: string; text: string }>;
 
 /** "Copy as JSON" button text per clipboard-write outcome — a refused write says so. */
 const JSON_COPY_LABEL: Record<CopyState, string> = {
@@ -67,7 +60,7 @@ export function LogEntryRow({ entry, wrap, showOrg, onShowContext }: LogEntryRow
   return (
     <div className="border-b border-default last:border-0">
       <div className="flex items-stretch gap-2 hover:bg-surface-muted">
-        <span className={`w-0.5 shrink-0 ${RAIL[level]}`} aria-hidden />
+        <span className={`w-0.5 shrink-0 ${LEVEL_STYLE[level].rail}`} aria-hidden />
 
         <button
           type="button"
@@ -88,7 +81,7 @@ export function LogEntryRow({ entry, wrap, showOrg, onShowContext }: LogEntryRow
             {new Date(entry.time).toLocaleTimeString([], { hour12: false })}
           </time>
           {level !== 'unknown' && (
-            <span className={`mr-2 uppercase ${LEVEL_TEXT[level]}`}>{level}</span>
+            <span className={`mr-2 uppercase ${LEVEL_STYLE[level].text}`}>{level}</span>
           )}
           {source && <span className="mr-2 text-brand">{source}</span>}
           {showOrg && entry.labels.orgId && (

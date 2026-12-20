@@ -68,5 +68,8 @@ describe('alert rule schemas', () => {
     expect(obs.createAlertRuleSchema.safeParse({ ...base, expr: 'up+'.repeat(2000) }).success).toBe(false);
     expect(obs.updateAlertRuleSchema.safeParse({ expr: 'up+'.repeat(2000) }).success).toBe(false);
     expect(obs.createAlertRuleSchema.safeParse({ ...base, forDuration: '1m'.repeat(100) }).success).toBe(false);
+    // The column is VARCHAR(20): a longer value failed the insert as a 500.
+    expect(obs.createAlertRuleSchema.safeParse({ ...base, forDuration: '10y10w10d10h10m10s10ms' }).success).toBe(false);
+    expect(obs.createAlertRuleSchema.safeParse({ ...base, forDuration: '1y2w3d4h5m6s' }).success).toBe(true);
   });
 });

@@ -24,6 +24,8 @@ import { scrollBehavior } from '@/lib/motion';
 import { SYSTEM_ORG_ID } from '@/lib/constants';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
+import { RetryError } from '@/components/ui/RetryError';
+import { isSendKey } from '@/components/message/send-key';
 import { READ_ONLY_REASON } from '@/components/ui/ReadOnlyNotice';
 
 /**
@@ -256,8 +258,9 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
         const loaded = new Set(messages.map((m) => m.id));
         return [...messages, ...prev.filter((m) => !loaded.has(m.id))];
       }),
-      // A failed read still shows the message that opened the thread.
-      onError: () => setThread([rootMessage]),
+      // A failed read still shows the message that opened the thread (and says,
+      // below, that the rest is missing), plus any reply already in flight.
+      onError: () => setThread((prev) => (prev.some((m) => m.id === rootMessage.id) ? prev : [rootMessage, ...prev])),
     },
   );
   const loading = threadQ.loading;
@@ -373,6 +376,8 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
   const handleDismissFailed = (item: ThreadItem) => {
     setThread((prev) => prev.filter((m) => m.id !== item.id));
     setReplyContent((cur) => cur || item.content);
+    // Its files were already uploaded: put them back with the text.
+    setReplyAttachments((cur) => [...cur, ...(item.attachments ?? []).filter((a) => !cur.some((c) => c.id === a.id))]);
   };
 
   /** Enter inline-edit mode for one of the author's own messages. */
@@ -443,7 +448,7 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
   const removeReplyAttachment = (id: string) => setReplyAttachments((cur) => cur.filter((a) => a.id !== id));
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (isSendKey(e)) {
       e.preventDefault();
       void handleSendReply();
     }
@@ -577,7 +582,7 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
                         className="w-full resize-none text-fg"
                         aria-label="Edit message content"
                       />
-                      {editError && <p className="text-xs text-red-200">{editError}</p>}
+                      {editError && <p role="alert" className="text-xs text-red-200">{editError}</p>}
                       <div className="flex items-center gap-2 justify-end">
                         <button onClick={cancelEdit} disabled={savingEdit} className="text-xs font-medium hover:underline disabled:opacity-50">Cancel</button>
                         <button
@@ -619,6 +624,9 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
               </div>
             );
           })
+        )}
+        {!loading && threadQ.error && (
+          <RetryError message="The rest of this conversation could not be loaded." onRetry={threadQ.refetch} />
         )}
         <div ref={messagesEndRef} />
       </div>

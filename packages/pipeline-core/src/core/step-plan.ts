@@ -10,7 +10,7 @@
  */
 
 import { PLUGIN_FAILURE_BEHAVIORS, type PluginFailureBehavior as FailureBehavior } from '@pipeline-builder/api-core';
-import { asInt, buildConfigFromMetadata, metadataObject, networkConfigFromMetadata, STEP_METADATA_NAMESPACE, stepMetadataKey } from './metadata-config.js';
+import { asInt, buildConfigFromMetadata, metadataObject, networkConfigFromMetadata, STEP_ENV_DOORS, STEP_METADATA_NAMESPACE, type StepEnvDoor, stepMetadataKey } from './metadata-config.js';
 import { STEP_BOOTSTRAP_CMD, extractMetadataEnv, merge, resolveFailureBehavior, wrapCommandsForExemption, wrapCommandsForFailureBehavior, type StepExemptionGate } from './metadata-helpers.js';
 import type { NetworkConfig } from './network-types.js';
 import { PIPELINE_REGISTRATION_SECRET_ENV } from './pipeline-registration.js';
@@ -261,8 +261,8 @@ export interface MetadataEnvVar { value: string; type?: string }
 /** One metadata door that sets env: its key, the level it applies at, and its variables. */
 export interface MetadataEnvDoor {
   readonly key: string;
-  /** `project`: the CodeBuild project's env (under Secrets Manager variables); `action`: the action env (over everything but {@link STEP_ACTION_ENV}). */
-  readonly level: 'project' | 'action';
+  /** `project`: under the Secrets Manager variables; `action`: over everything but {@link STEP_ACTION_ENV}. */
+  readonly level: StepEnvDoor['level'];
   readonly vars: Record<string, MetadataEnvVar>;
 }
 
@@ -292,19 +292,10 @@ export function metadataDoorEnv(doors: readonly MetadataEnvDoor[], level: Metada
  * object (the metadata picker types these as strings).
  */
 export function metadataEnvDoors(metadata: MetaDataType, kind: 'shell' | 'codebuild', stepId: string): MetadataEnvDoor[] {
-  const read = (key: string): Record<string, unknown> | undefined => metadataObject(metadata[key], key, stepId);
-  if (kind === 'shell') {
-    const key = stepMetadataKey(STEP_METADATA_NAMESPACE.SHELL_STEP, 'env');
-    return [{ key, level: 'action', vars: envVarMap(read(key)) }];
-  }
-  const buildEnvKey = stepMetadataKey(STEP_METADATA_NAMESPACE.CODE_BUILD_STEP, 'buildEnvironment');
-  const varsKey = stepMetadataKey(STEP_METADATA_NAMESPACE.BUILD_ENVIRONMENT, 'environmentVariables');
-  const envKey = stepMetadataKey(STEP_METADATA_NAMESPACE.CODE_BUILD_STEP, 'env');
-  return [
-    { key: buildEnvKey, level: 'project', vars: envVarMap(metadataObject(read(buildEnvKey)?.environmentVariables, `${buildEnvKey}.environmentVariables`, stepId)) },
-    { key: varsKey, level: 'project', vars: envVarMap(read(varsKey)) },
-    { key: envKey, level: 'action', vars: envVarMap(read(envKey)) },
-  ];
+  return STEP_ENV_DOORS.filter((door) => door.kind === kind).map(({ key, member, level }) => {
+    const value = metadataObject(metadata[key], key, stepId);
+    return { key, level, vars: envVarMap(member ? metadataObject(value?.[member], `${key}.${member}`, stepId) : value) };
+  });
 }
 
 // -----------------------------------------------------------------------------

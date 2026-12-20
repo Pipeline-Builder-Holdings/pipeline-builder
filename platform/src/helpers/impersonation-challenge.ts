@@ -11,6 +11,7 @@
 import { createLogger } from '@pipeline-builder/api-core';
 import { ADMIN_ORG_ROLES } from '@pipeline-builder/api-core/wire-vocabulary';
 import { sendInAppNotificationConfirmed } from './in-app-notify.js';
+import { personName } from './person-name.js';
 import { isSameId } from './same-id.js';
 import { describeDuration, IMPERSONATION_REQUEST_TTL_MS, IMPERSONATION_SESSION_TTL_MS } from '../constants/impersonation.js';
 import type { ImpersonationApproverMode } from '../constants/vocabulary.js';
@@ -80,9 +81,7 @@ export async function sendImpersonationChallenge(input: {
   if (recipients.length === 0) return { attempted: 0, delivered: 0 };
 
   const requester = await User.findById(input.requesterId).select('username email').lean();
-  const requesterName = (requester as { username?: string; email?: string } | null)?.username
-    ?? (requester as { email?: string } | null)?.email
-    ?? 'A platform operator';
+  const requesterName = personName(requester, 'A platform operator');
 
   // Everything the reader needs to make a real decision: who, why, what they
   // would see, that it is read-only, for how long, and that it can be stopped.

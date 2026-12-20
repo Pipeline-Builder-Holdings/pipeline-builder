@@ -94,6 +94,20 @@ describe('StakeholderTab edit form', () => {
     expect(updateReportDefinition).toHaveBeenCalledWith('d2', expect.objectContaining({ name: 'Monthly' }));
   });
 
+  it('asks before Edit on another report replaces an edited form', async () => {
+    renderTab();
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[0]!);
+    fireEvent.change(nameInput(), { target: { value: 'Weekly, renamed' } });
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[1]!);
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    expect(nameInput()).toHaveValue('Weekly, renamed');
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[1]!);
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    expect(nameInput()).toHaveValue('Monthly');
+  });
+
   it('deleting the report being edited closes its form', async () => {
     renderTab();
     fireEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[0]!);

@@ -50,6 +50,7 @@ import { MFA_POLICY_ERROR_MAP } from '../helpers/mfa-policy.js';
 import { createPendingStateStore } from '../helpers/pending-state-store.js';
 import { completeInteractiveSignIn, ssoAuth } from '../helpers/sign-in.js';
 import { assertSsoIdentityTrusted, getEnforcedSamlConfig } from '../helpers/sso-enforcement.js';
+import { auditJitOutcome } from '../helpers/sso-jit-audit.js';
 import { ssoRefusalReason } from '../helpers/sso-refusal-reason.js';
 import { handleSamlTestAssertion, isTestState } from '../helpers/sso-test-flow.js';
 import { User } from '../models/index.js';
@@ -218,21 +219,7 @@ async function provisionFromAssertion(
   });
 
   const jit = await provisionJitMembership({ orgId, user, groups: identity.groups });
-  if (jit.membershipCreated) {
-    audit(req, 'sso.jit.provision', {
-      targetType: 'user',
-      targetId: user._id.toString(),
-      affectedOrgId: orgId,
-      details: { provider: SAML_PROVIDER_KEY, protocol: 'saml', matchedGroups: jit.matchedGroups, roles: jit.rolesAdded },
-    });
-  } else if (jit.rolesAdded.length > 0 || jit.rolesRemoved.length > 0) {
-    audit(req, 'sso.jit.role.change', {
-      targetType: 'user',
-      targetId: user._id.toString(),
-      affectedOrgId: orgId,
-      details: { provider: SAML_PROVIDER_KEY, protocol: 'saml', matchedGroups: jit.matchedGroups, added: jit.rolesAdded, removed: jit.rolesRemoved },
-    });
-  }
+  auditJitOutcome(req, orgId, user._id.toString(), { provider: SAML_PROVIDER_KEY, protocol: 'saml' }, jit);
   return { userId: user._id.toString(), issuer: identity.issuer, session: identity.session };
 }
 

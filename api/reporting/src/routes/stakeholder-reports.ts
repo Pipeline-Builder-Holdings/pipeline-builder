@@ -60,6 +60,7 @@ import {
   withProposalProvenance,
   type Permission,
   type ReportSectionId,
+  retentionOrgIdFor,
 } from '@pipeline-builder/api-core';
 import { rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import {
@@ -75,7 +76,6 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { resolveOrgSubtree, sendPdf, sendPdfRefusal, shareLinkUrl } from '../helpers/report-helpers.js';
-import { retentionOrgIdFor } from '../helpers/retention-cap.js';
 import { attachExecutiveSummary, savedOrgKeyProviders } from '../services/report-ai-summary.js';
 import {
   deliverAndRecord,

@@ -566,7 +566,7 @@ export function authApi(core: ApiCore) {
       // global dialog replays the call, the REPLAY carries the re-issued token —
       // dropping it left this tab on a token the revoke had just invalidated,
       // and the caller reported a failure for a revoke that succeeded.
-      const response = await withStepUpResume(() => core.request<ApiResponse<{ revoked: boolean; accessToken: string; expiresIn: number }>>(
+      const response = await withStepUpResume(() => core.request<ApiResponse<{ revoked: boolean; accessToken?: string; expiresIn?: number }>>(
         '/api/user/tokens/revoke-all',
         { method: 'POST', headers: core.stepUpHeader(stepUpToken) },
       ));
@@ -629,9 +629,8 @@ export function authApi(core: ApiCore) {
 
     /** GET /auth/oauth/:provider/url — get the provider authorize URL to redirect the
      *  browser to. The backend mints + stores the CSRF `state` and returns it alongside
-     *  the URL. `opts` is reserved: the endpoint takes no query params today (redirect_uri
-     *  is fixed server-side), so nothing is forwarded. */
-    getOAuthUrl: async (provider: string, _opts?: Record<string, string>) => {
+     *  the URL. */
+    getOAuthUrl: async (provider: string) => {
       return core.request<ApiResponse<{ url: string; state: string }>>(
         `/api/auth/oauth/${encodeURIComponent(provider)}/url`,
       );

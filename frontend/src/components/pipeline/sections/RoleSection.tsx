@@ -16,11 +16,42 @@ interface RoleSectionProps {
   errors?: Record<string, string>;
 }
 
+type RoleType = FormBuilderState['role']['type'];
+
+const ROLE_TYPE_LABELS = {
+  none: 'None',
+  roleArn: 'Role ARN',
+  roleName: 'Role name',
+  oidc: 'OIDC (GitHub Actions, GitLab CI, etc.)',
+} as const satisfies Record<RoleType, string>;
+const ROLE_TYPES = Object.keys(ROLE_TYPE_LABELS) as RoleType[];
+
+/** Whether CDK may add policies to the imported role. */
+function MutableCheckbox({ id, checked, onChange, disabled }: {
+  id: string;
+  checked: boolean;
+  onChange: (mutable: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="flex items-center">
+      <Checkbox
+        id={id}
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        disabled={disabled}
+        className="h-4 w-4 text-brand focus:ring-[color:var(--pb-ring)]"
+      />
+      <label htmlFor={id} className="ml-2 text-sm text-fg-muted">Mutable</label>
+    </div>
+  );
+}
+
 /**
  * Collapsible section for configuring the IAM role used by the pipeline.
  *
- * Supports five modes: none, explicit role ARN, role by name,
- * CodeBuild default role, and OIDC federated role (e.g. GitHub Actions).
+ * Supports four modes: none, explicit role ARN, role by name,
+ * and OIDC federated role (e.g. GitHub Actions).
  */
 export default function RoleSection({
   role, onTypeChange, onFieldChange, onMutableChange, disabled, errors = {},
@@ -34,10 +65,7 @@ export default function RoleSection({
             onChange={(e) => onTypeChange(e.target.value as FormBuilderState['role']['type'])}
             disabled={disabled}
           >
-            <option value="none">None</option>
-            <option value="roleArn">Role ARN</option>
-            <option value="roleName">Role name</option>
-            <option value="oidc">OIDC (GitHub Actions, GitLab CI, etc.)</option>
+            {ROLE_TYPES.map((type) => <option key={type} value={type}>{ROLE_TYPE_LABELS[type]}</option>)}
           </Select>
         </FormField>
 
@@ -52,16 +80,7 @@ export default function RoleSection({
                 disabled={disabled}
               />
             </FormField>
-            <div className="flex items-center">
-              <Checkbox
-                id="roleArnMutable"
-                checked={role.mutable}
-                onChange={(e) => onMutableChange(e.target.checked)}
-                disabled={disabled}
-                className="h-4 w-4 text-brand focus:ring-[color:var(--pb-ring)]"
-              />
-              <label htmlFor="roleArnMutable" className="ml-2 text-sm text-fg-muted">Mutable</label>
-            </div>
+            <MutableCheckbox id="roleArnMutable" checked={role.mutable} onChange={onMutableChange} disabled={disabled} />
           </div>
         )}
 
@@ -76,16 +95,7 @@ export default function RoleSection({
                 disabled={disabled}
               />
             </FormField>
-            <div className="flex items-center">
-              <Checkbox
-                id="roleNameMutable"
-                checked={role.mutable}
-                onChange={(e) => onMutableChange(e.target.checked)}
-                disabled={disabled}
-                className="h-4 w-4 text-brand focus:ring-[color:var(--pb-ring)]"
-              />
-              <label htmlFor="roleNameMutable" className="ml-2 text-sm text-fg-muted">Mutable</label>
-            </div>
+            <MutableCheckbox id="roleNameMutable" checked={role.mutable} onChange={onMutableChange} disabled={disabled} />
           </div>
         )}
 

@@ -90,6 +90,22 @@ describe('validateRule  field validation', () => {
     });
   });
 
+  it.each(['5m1h', '1m1m', '1s1ms1s'])('rejects %s: Prometheus takes each unit once, largest first', (forDuration) => {
+    // Accepting it stored a rule Prometheus refuses — and one refused rule makes
+    // it refuse the whole materialized file, so every org's rules stop loading.
+    expect(validateRule('org-a', valid({ forDuration }))).toEqual({
+      ok: false, message: expect.stringContaining('Prometheus duration syntax'),
+    });
+  });
+
+  it.each(['1y2w3d4h5m6s7ms', '90s', '0s'])('accepts %s', (forDuration) => {
+    expect(validateRule('org-a', valid({ forDuration }))).toEqual({ ok: true });
+  });
+
+  it.each(['sum(up{org_id="org-a"}', 'up{org_id="org-a"})', 'rate(up{org_id="org-a"}[5m)', 'rate(up{org_id="org-a"}5m])'])('rejects the unbalanced expression %s', (expr) => {
+    expect(validateRule('org-a', valid({ expr }))).toEqual({ ok: false, message: expect.stringContaining('Unbalanced') });
+  });
+
   it('accepts compound Prom duration', () => {
     expect(validateRule('org-a', valid({ forDuration: '1h30m' }))).toEqual({ ok: true });
   });

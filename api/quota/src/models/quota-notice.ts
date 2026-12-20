@@ -53,8 +53,7 @@ export interface QuotaNoticeSettingsDocument {
   /** False opts the account out of the 80% / 100% notices entirely. */
   enabled: boolean;
   /**
-   * False opts the ACCOUNT out of expansion offers
-   *.
+   * False opts the ACCOUNT out of expansion offers.
    *
    * Sits on this object rather than on a new one because the precedent is
    * exact: same account-root scope, same card (`QuotaNoticeSettingsCard`), same

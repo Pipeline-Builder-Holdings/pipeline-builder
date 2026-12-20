@@ -3,6 +3,7 @@
 
 import type { GitProvider } from '@pipeline-builder/api-core';
 import type { RepoVisibility } from '@pipeline-builder/api-core/pipeline-source';
+import { headerValue } from './http.js';
 
 // Types
 
@@ -369,17 +370,9 @@ export async function metadataRead<T>(read: Promise<T>): Promise<T> {
   }
 }
 
-/** A header's value, whatever its case (undefined when absent). */
-function header(res: { headers?: Record<string, string> }, name: string): string | undefined {
-  const h = res.headers;
-  if (!h) return undefined;
-  const key = Object.keys(h).find((k) => k.toLowerCase() === name);
-  return key === undefined ? undefined : h[key];
-}
-
 /** When a rate-limited answer says the limit resets (GitHub's epoch seconds), if it does. */
 function rateLimitReset(res: { headers?: Record<string, string> }): Date | undefined {
-  const seconds = Number(header(res, 'x-ratelimit-reset'));
+  const seconds = Number(headerValue(res.headers, 'x-ratelimit-reset'));
   return Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000) : undefined;
 }
 
@@ -395,8 +388,8 @@ export function assertRepoReadable(
   token: string | undefined,
 ): void {
   if (res.ok) return;
-  if (res.status >= 300 && res.status < 400) throw new RepositoryMovedError(header(res, 'location'));
-  if (res.status === 429 || (res.status === 403 && header(res, 'x-ratelimit-remaining') === '0')) {
+  if (res.status >= 300 && res.status < 400) throw new RepositoryMovedError(headerValue(res.headers, 'location'));
+  if (res.status === 429 || (res.status === 403 && headerValue(res.headers, 'x-ratelimit-remaining') === '0')) {
     throw new RepositoryRateLimitedError(providerName, rateLimitReset(res));
   }
   if (res.status === 401 || res.status === 403 || res.status === 404) throw new RepositoryNotAccessibleError(!!token);

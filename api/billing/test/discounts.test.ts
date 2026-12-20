@@ -210,7 +210,6 @@ jest.unstable_mockModule('../src/helpers/combo-pricing.js', () => ({
   activeComboCredits: mockActiveComboCredits,
   priceForInterval: (prices: { monthly: number; annual: number }, interval: string) => (interval === 'annual' ? prices.annual : prices.monthly),
   comboLedgerId: (comboId: string) => `combo:${comboId}`,
-  volumeDiscountPct: () => 0,
   volumeCredits: mockVolumeCredits,
   volumeLedgerId: (bundleId: string) => `volume:${bundleId}`,
 }));

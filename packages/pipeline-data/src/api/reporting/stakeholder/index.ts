@@ -51,7 +51,6 @@ export {
 export {
   StakeholderReportStore,
   stakeholderReportStore,
-  hashReportToken,
   mintReportToken,
   MAX_REPORT_BOUNCES,
   RECIPIENT_VERIFICATION_TTL_MS,

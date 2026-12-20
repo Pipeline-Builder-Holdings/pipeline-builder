@@ -211,6 +211,17 @@ export function sendRunnerError(res: Response, err: unknown): boolean {
   return true;
 }
 
+/** {@link withRoute} for a runner-backed handler: a runner refusal it throws is answered by {@link sendRunnerError}. */
+export function withRunnerRoute(handler: Parameters<typeof withRoute>[0]): RequestHandler {
+  return withRoute(async (route) => {
+    try {
+      await handler(route);
+    } catch (err) {
+      if (!sendRunnerError(route.res, err)) throw err;
+    }
+  });
+}
+
 /** The org's signer, refusing 409 RUNNER_KEY_MISSING / RUNNER_KEY_UNREADABLE (a runner write needs a usable key). */
 async function requireUsableKey(deps: RunnerDeps, orgId: string): Promise<void> {
   await deps.signerFor(orgId);
@@ -342,26 +353,21 @@ export function createRunnerRoutes(): Router {
 
   // -- The org's default connector (registered before /runners/:id) --
 
-  router.put('/runners/default', ...write, audited('pipeline.runner.default.set'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
+  router.put('/runners/default', ...write, audited('pipeline.runner.default.set'), withRunnerRoute(async ({ req, res, ctx, orgId, userId }) => {
     const body = validateBody(req, DefaultSchema);
     if (!body.ok) return sendBadRequest(res, body.error, ErrorCode.VALIDATION_ERROR);
     const deps = runnerDeps();
-    try {
-      const { runner, previousRunnerId } = await setOrgDefaultRunner(deps, orgId, req.user?.parentOrganizationId, userId, body.value.runnerId);
-      ctx.log('COMPLETED', 'Set the default account connector', { runnerId: runner.id });
-      recordAudit({
-        action: 'pipeline.runner.default.set',
-        actorId: actorId({ userId }),
-        orgId,
-        targetType: 'pipeline_runner',
-        targetId: runner.id,
-        details: { previousRunnerId, runnerId: runner.id, label: runner.label },
-      });
-      return sendSuccess(res, 200, { defaultRunnerId: runner.id, defaultExplicit: true });
-    } catch (err) {
-      if (sendRunnerError(res, err)) return;
-      throw err;
-    }
+    const { runner, previousRunnerId } = await setOrgDefaultRunner(deps, orgId, req.user?.parentOrganizationId, userId, body.value.runnerId);
+    ctx.log('COMPLETED', 'Set the default account connector', { runnerId: runner.id });
+    recordAudit({
+      action: 'pipeline.runner.default.set',
+      actorId: actorId({ userId }),
+      orgId,
+      targetType: 'pipeline_runner',
+      targetId: runner.id,
+      details: { previousRunnerId, runnerId: runner.id, label: runner.label },
+    });
+    return sendSuccess(res, 200, { defaultRunnerId: runner.id, defaultExplicit: true });
   }));
 
   router.delete('/runners/default', ...write, audited('pipeline.runner.default.clear'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
@@ -418,104 +424,84 @@ export function createRunnerRoutes(): Router {
     }
   }));
 
-  router.patch('/runners/:id', ...write, audited('pipeline.runner.update'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
+  router.patch('/runners/:id', ...write, audited('pipeline.runner.update'), withRunnerRoute(async ({ req, res, ctx, orgId, userId }) => {
     const id = getParam(req.params, 'id') ?? '';
     const body = validateBody(req, UpdateSchema);
     if (!body.ok) return sendBadRequest(res, body.error, ErrorCode.VALIDATION_ERROR);
     const deps = runnerDeps();
-    try {
-      if (body.value.functionUrl !== undefined) await requireUsableKey(deps, orgId);
-      const { runner, changed, previousLabel } = await updateRunner(deps, orgId, userId, id, body.value);
-      ctx.log('COMPLETED', 'Updated pipeline runner', { runnerId: runner.id, changed });
-      if (changed.length > 0) {
-        recordAudit({
-          action: 'pipeline.runner.update',
-          actorId: actorId({ userId }),
-          orgId,
-          targetType: 'pipeline_runner',
-          targetId: runner.id,
-          // Which fields changed — never the new URL.
-          details: {
-            changed,
-            label: runner.label,
-            ...(changed.includes('label') ? { previousLabel } : {}),
-            shareWithTeams: runner.shareWithTeams,
-            shareDeploysWithTeams: runner.shareDeploysWithTeams,
-          },
-        });
-      }
-      return sendSuccess(res, 200, { runner: await runnerDtoFor(deps, runner, orgId, 0, await isOrgDefault(deps, orgId, req.user?.parentOrganizationId, runner.id)) });
-    } catch (err) {
-      if (sendRunnerError(res, err)) return;
-      throw err;
-    }
-  }));
-
-  router.post('/runners/:id/confirm-account', ...write, audited('pipeline.runner.confirm-account'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
-    const id = getParam(req.params, 'id') ?? '';
-    const deps = runnerDeps();
-    try {
-      const { runner, previousAccountId, accountId, previousHomeRegion, homeRegion } = await confirmRunnerAccount(deps, orgId, id);
-      ctx.log('COMPLETED', 'Confirmed account connector AWS account', { runnerId: runner.id });
+    if (body.value.functionUrl !== undefined) await requireUsableKey(deps, orgId);
+    const { runner, changed, previousLabel } = await updateRunner(deps, orgId, userId, id, body.value);
+    ctx.log('COMPLETED', 'Updated pipeline runner', { runnerId: runner.id, changed });
+    if (changed.length > 0) {
       recordAudit({
-        action: 'pipeline.runner.confirm-account',
+        action: 'pipeline.runner.update',
         actorId: actorId({ userId }),
         orgId,
         targetType: 'pipeline_runner',
         targetId: runner.id,
-        details: { previousAccountId, accountId, previousHomeRegion, homeRegion },
+        // Which fields changed — never the new URL.
+        details: {
+          changed,
+          label: runner.label,
+          ...(changed.includes('label') ? { previousLabel } : {}),
+          shareWithTeams: runner.shareWithTeams,
+          shareDeploysWithTeams: runner.shareDeploysWithTeams,
+        },
       });
-      return sendSuccess(res, 200, { runner: await runnerDtoFor(deps, runner, orgId, 0, await isOrgDefault(deps, orgId, req.user?.parentOrganizationId, runner.id)) });
-    } catch (err) {
-      if (sendRunnerError(res, err)) return;
-      throw err;
     }
+    return sendSuccess(res, 200, { runner: await runnerDtoFor(deps, runner, orgId, 0, await isOrgDefault(deps, orgId, req.user?.parentOrganizationId, runner.id)) });
   }));
 
-  router.post('/runners/:id/test', ...write, testLimiter, audited('pipeline.runner.test'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
+  router.post('/runners/:id/confirm-account', ...write, audited('pipeline.runner.confirm-account'), withRunnerRoute(async ({ req, res, ctx, orgId, userId }) => {
     const id = getParam(req.params, 'id') ?? '';
     const deps = runnerDeps();
-    try {
-      await requireUsableKey(deps, orgId);
-      const result = await testRunner(deps, orgId, userId, id);
-      ctx.log('COMPLETED', 'Tested pipeline runner', { runnerId: id, ok: result.ok });
-      recordAudit({
-        action: 'pipeline.runner.test',
-        actorId: actorId({ userId }),
-        orgId,
-        targetType: 'pipeline_runner',
-        targetId: id,
-        ...(result.ok ? {} : { outcome: 'failure' as const }),
-        details: { ok: result.ok, ...(result.outcome ? { outcome: result.outcome } : {}), ...(result.errorCode ? { errorCode: result.errorCode } : {}) },
-      });
-      return sendSuccess(res, 200, result);
-    } catch (err) {
-      if (sendRunnerError(res, err)) return;
-      throw err;
-    }
+    const { runner, previousAccountId, accountId, previousHomeRegion, homeRegion } = await confirmRunnerAccount(deps, orgId, id);
+    ctx.log('COMPLETED', 'Confirmed account connector AWS account', { runnerId: runner.id });
+    recordAudit({
+      action: 'pipeline.runner.confirm-account',
+      actorId: actorId({ userId }),
+      orgId,
+      targetType: 'pipeline_runner',
+      targetId: runner.id,
+      details: { previousAccountId, accountId, previousHomeRegion, homeRegion },
+    });
+    return sendSuccess(res, 200, { runner: await runnerDtoFor(deps, runner, orgId, 0, await isOrgDefault(deps, orgId, req.user?.parentOrganizationId, runner.id)) });
   }));
 
-  router.delete('/runners/:id', ...write, audited('pipeline.runner.revoke'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
+  router.post('/runners/:id/test', ...write, testLimiter, audited('pipeline.runner.test'), withRunnerRoute(async ({ req, res, ctx, orgId, userId }) => {
     const id = getParam(req.params, 'id') ?? '';
-    try {
-      const { runner, linksCleared, requestsExpired } = await revokeRunner(runnerDeps(), orgId, id);
-      // Its JWKS answers 404 from now on, on every replica.
-      runnerDeps().keyCaches.jwks.delete(runner.id);
-      runnerDeps().publishKeyInvalidation({ kind: 'keys', orgIds: [runner.orgId] });
-      ctx.log('COMPLETED', 'Revoked pipeline runner', { runnerId: runner.id, linksCleared, requestsExpired });
-      recordAudit({
-        action: 'pipeline.runner.revoke',
-        actorId: actorId({ userId }),
-        orgId,
-        targetType: 'pipeline_runner',
-        targetId: runner.id,
-        details: { label: runner.label, linksCleared, requestsExpired },
-      });
-      return sendSuccess(res, 200, { runner: await runnerDtoFor(runnerDeps(), runner, orgId) });
-    } catch (err) {
-      if (sendRunnerError(res, err)) return;
-      throw err;
-    }
+    const deps = runnerDeps();
+    await requireUsableKey(deps, orgId);
+    const result = await testRunner(deps, orgId, userId, id);
+    ctx.log('COMPLETED', 'Tested pipeline runner', { runnerId: id, ok: result.ok });
+    recordAudit({
+      action: 'pipeline.runner.test',
+      actorId: actorId({ userId }),
+      orgId,
+      targetType: 'pipeline_runner',
+      targetId: id,
+      ...(result.ok ? {} : { outcome: 'failure' as const }),
+      details: { ok: result.ok, ...(result.outcome ? { outcome: result.outcome } : {}), ...(result.errorCode ? { errorCode: result.errorCode } : {}) },
+    });
+    return sendSuccess(res, 200, result);
+  }));
+
+  router.delete('/runners/:id', ...write, audited('pipeline.runner.revoke'), withRunnerRoute(async ({ req, res, ctx, orgId, userId }) => {
+    const id = getParam(req.params, 'id') ?? '';
+    const { runner, linksCleared, requestsExpired } = await revokeRunner(runnerDeps(), orgId, id);
+    // Its JWKS answers 404 from now on, on every replica.
+    runnerDeps().keyCaches.jwks.delete(runner.id);
+    runnerDeps().publishKeyInvalidation({ kind: 'keys', orgIds: [runner.orgId] });
+    ctx.log('COMPLETED', 'Revoked pipeline runner', { runnerId: runner.id, linksCleared, requestsExpired });
+    recordAudit({
+      action: 'pipeline.runner.revoke',
+      actorId: actorId({ userId }),
+      orgId,
+      targetType: 'pipeline_runner',
+      targetId: runner.id,
+      details: { label: runner.label, linksCleared, requestsExpired },
+    });
+    return sendSuccess(res, 200, { runner: await runnerDtoFor(runnerDeps(), runner, orgId) });
   }));
 
   // -- Self-upgrade --
@@ -584,13 +570,8 @@ export function createRunnerRoutes(): Router {
     return sendSuccess(res, 200, { results });
   }));
 
-  router.get('/runners/:id/upgrade', ...admin, withRoute(async ({ req, res, orgId }) => {
-    try {
-      return sendSuccess(res, 200, await readRunnerUpgrade(runnerDeps(), orgId, getParam(req.params, 'id') ?? ''));
-    } catch (err) {
-      if (sendRunnerError(res, err)) return;
-      throw err;
-    }
+  router.get('/runners/:id/upgrade', ...admin, withRunnerRoute(async ({ req, res, orgId }) => {
+    return sendSuccess(res, 200, await readRunnerUpgrade(runnerDeps(), orgId, getParam(req.params, 'id') ?? ''));
   }));
 
   // -- Operators (system org) --
@@ -624,7 +605,7 @@ export function createRunnerRoutes(): Router {
     return sendPaginatedNested(res, 'orgs', page, { total: rows.length, limit, offset, hasMore: offset + page.length < rows.length });
   }));
 
-  router.post('/admin/orgs/:orgId/runner-signing-key/revoke', ...operatorWrite, audited('pipeline.runner.key.system_revoke'), withRoute(async ({ req, res, userId }) => {
+  router.post('/admin/orgs/:orgId/runner-signing-key/revoke', ...operatorWrite, audited('pipeline.runner.key.system_revoke'), withRunnerRoute(async ({ req, res, userId }) => {
     const target = (getParam(req.params, 'orgId') ?? '').toLowerCase();
     const body = validateBody(req, SystemRevokeSchema);
     if (!body.ok) return sendBadRequest(res, body.error, ErrorCode.VALIDATION_ERROR);
@@ -633,13 +614,8 @@ export function createRunnerRoutes(): Router {
     const deps = runnerDeps();
     const known = (await deps.hierarchy.names([target]))[target] !== undefined || (await deps.keyStore.publishedKeys([target])).length > 0;
     if (!known) return notFound();
-    try {
-      const out = await revokeOrgKey(deps, target, { userId, system: true, ...(body.value.reason ? { reason: body.value.reason } : {}) }, null);
-      return sendSuccess(res, 200, { orgId: target, revokedKid: out.revokedKid, activeKid: out.activeKid });
-    } catch (err) {
-      if (sendRunnerError(res, err)) return;
-      throw err;
-    }
+    const out = await revokeOrgKey(deps, target, { userId, system: true, ...(body.value.reason ? { reason: body.value.reason } : {}) }, null);
+    return sendSuccess(res, 200, { orgId: target, revokedKid: out.revokedKid, activeKid: out.activeKid });
   }));
 
   router.get('/admin/runner-deliveries', ...operatorRead, withRoute(async ({ res }) => {

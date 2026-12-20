@@ -33,13 +33,14 @@ import {
   type PipelineRemediationElection,
 } from '@pipeline-builder/api-core';
 import { createAuthenticatedWithOrgRoute, withRoute } from '@pipeline-builder/api-server';
-import { runWithTenantContext, withTenantTx } from '@pipeline-builder/pipeline-data';
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';
+import { findOwnPipeline } from '../helpers/own-pipeline.js';
 import { UUID } from '../helpers/patterns.js';
 import { loadPipelineRows, patchRow, rolloutEngine, type RolloutEngine, type UpgradeRow } from '../helpers/remediation-rollout.js';
 import { effectiveRollout, readOrgRolloutSettings, remediationEnabled } from '../helpers/remediation-settings.js';
-import { pipelineService, type Pipeline } from '../services/pipeline-service.js';
+import { asSystem, rowsOf } from '../helpers/system-sql.js';
+import type { Pipeline } from '../services/pipeline-service.js';
 
 
 /** What the fix a row proposes clears (from the plugin service's remediation record). */
@@ -85,11 +86,10 @@ async function remediationAdvisories(ids: readonly string[]): Promise<Map<string
   const out = new Map<string, RemediationAdvisories>();
   const unique = [...new Set(ids)].filter((id) => UUID.test(id));
   if (unique.length === 0) return out;
-  const res = await runWithTenantContext({ isSuperAdmin: true }, () => withTenantTx((tx) => tx.execute(sql`
+  const res = await asSystem((tx) => tx.execute(sql`
     SELECT id::text AS id, cleared, targeted FROM plugin_remediations
-    WHERE id IN (${sql.join(unique.map((id) => sql`${id}::uuid`), sql`, `)})`)));
-  const rows = (Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? [])) as Array<{ id: string; cleared: unknown; targeted: unknown }>;
-  for (const r of rows) {
+    WHERE id IN (${sql.join(unique.map((id) => sql`${id}::uuid`), sql`, `)})`));
+  for (const r of rowsOf<{ id: string; cleared: unknown; targeted: unknown }>(res)) {
     const cleared = Array.isArray(r.cleared) ? r.cleared as Array<{ id?: unknown }> : [];
     const targeted = Array.isArray(r.targeted) ? r.targeted as Array<{ id?: unknown; severity?: unknown; kev?: unknown }> : [];
     const ids2 = [...new Set(cleared.map((c) => (typeof c.id === 'string' ? c.id : null)).filter((x): x is string => !!x))];
@@ -112,12 +112,6 @@ async function advisoriesOf(row: UpgradeRow): Promise<RemediationAdvisories | un
 export function createRemediationUpgradeRoutes(engine: () => RolloutEngine = rolloutEngine): Router {
   const router = Router();
 
-  /** The caller's own pipeline (the rows are org-scoped: a parent's shared pipeline is not the caller's to move). */
-  const ownPipeline = async (id: string, orgId: string): Promise<Pipeline | null> => {
-    const p = await pipelineService.findById(id, orgId) as Pipeline | null;
-    return p && p.orgId.toLowerCase() === orgId.toLowerCase() ? p : null;
-  };
-
   /** The pipeline's row `upgradeId`, or null. */
   const rowOf = async (pipeline: Pipeline, upgradeId: string): Promise<UpgradeRow | null> => {
     if (!UUID.test(upgradeId)) return null;
@@ -130,7 +124,7 @@ export function createRemediationUpgradeRoutes(engine: () => RolloutEngine = rol
     withRoute(async ({ req, res, ctx, orgId }) => {
       const id = getParam(req.params, 'id');
       if (!id || !UUID.test(id)) return sendBadRequest(res, 'A pipeline id is required.', ErrorCode.VALIDATION_ERROR);
-      const pipeline = await ownPipeline(id, orgId);
+      const pipeline = await findOwnPipeline(id, orgId);
       if (!pipeline) return sendEntityNotFound(res, 'Pipeline');
       const settings = await readOrgRolloutSettings(orgId, req.user?.parentOrganizationId ?? null);
       const election = (pipeline.remediationUpgrades ?? 'inherit') as PipelineRemediationElection;
@@ -153,7 +147,7 @@ export function createRemediationUpgradeRoutes(engine: () => RolloutEngine = rol
       const id = getParam(req.params, 'id');
       const upgradeId = getParam(req.params, 'upgradeId');
       if (!id || !UUID.test(id) || !upgradeId) return sendBadRequest(res, 'A pipeline id and an upgrade id are required.', ErrorCode.VALIDATION_ERROR);
-      const pipeline = await ownPipeline(id, orgId);
+      const pipeline = await findOwnPipeline(id, orgId);
       if (!pipeline) return sendEntityNotFound(res, 'Pipeline');
       // The same per-row visibility ladder as a PUT (author-only private, publish for public).
       if (!requireVisibilityWriteAccess(req, res, pipeline, userId, 'pipelines:publish')) return;
@@ -195,7 +189,7 @@ export function createRemediationUpgradeRoutes(engine: () => RolloutEngine = rol
       const id = getParam(req.params, 'id');
       const upgradeId = getParam(req.params, 'upgradeId');
       if (!id || !UUID.test(id) || !upgradeId) return sendBadRequest(res, 'A pipeline id and an upgrade id are required.', ErrorCode.VALIDATION_ERROR);
-      const pipeline = await ownPipeline(id, orgId);
+      const pipeline = await findOwnPipeline(id, orgId);
       if (!pipeline) return sendEntityNotFound(res, 'Pipeline');
       if (!requireVisibilityWriteAccess(req, res, pipeline, userId, 'pipelines:publish')) return;
       const row = await rowOf(pipeline, upgradeId);

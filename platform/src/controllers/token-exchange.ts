@@ -2,13 +2,44 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { clientVersionOf, sendError, sendSuccess } from '@pipeline-builder/api-core';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
+import { serviceAccountAddress } from '../constants/service-account-address.js';
 import { audit } from '../helpers/audit.js';
 import { withController } from '../helpers/controller-helper.js';
 import { incCounter } from '../observability/metrics.js';
-import type { KeyRefusal } from '../services/api-key-service.js';
+import type { KeyRefusal, RotationRefusal } from '../services/api-key-service.js';
 import { apiKeyService } from '../services/index.js';
 import { ACCESS_KEY_BODY_CODES, keyRevokeSchema, keyRotateSchema, tokenExchangeSchema, validateBody } from '../utils/validation.js';
+
+/**
+ * The refusals a caller is told about: their own mistake, not a credential
+ * problem. EVERY other reason answers one 401, so no endpoint here can be used
+ * to tell a revoked key from an unknown one.
+ */
+const EXPLAINED_REFUSALS = {
+  expiry_invalid: {
+    status: 400,
+    message: 'expiresIn must be between 60 seconds and 365 days, and no longer than the presented key\'s own lifetime',
+    code: 'INVALID_EXPIRES_IN',
+  },
+  self_revoke: {
+    status: 400,
+    message: 'A key cannot revoke itself here — rotate first, then revoke the old key with the new one',
+    code: 'SELF_REVOKE_REFUSED',
+  },
+  newer_sibling: {
+    status: 403,
+    message: 'A key can only revoke the keys issued before it — the one it replaced, not a newer sibling',
+    code: 'NEWER_SIBLING_REFUSED',
+  },
+} as const satisfies Partial<Record<RotationRefusal, { status: number; message: string; code: string }>>;
+
+function refuseKey(res: Response, reason: string): void {
+  const { status, message, code } = Object.hasOwn(EXPLAINED_REFUSALS, reason)
+    ? EXPLAINED_REFUSALS[reason as keyof typeof EXPLAINED_REFUSALS]
+    : { status: 401, message: 'Invalid or revoked access key', code: 'ACCESS_KEY_INVALID' };
+  sendError(res, status, message, code);
+}
 
 /**
  * POST /auth/token/exchange
@@ -50,7 +81,7 @@ export const exchangeToken = withController('Exchange access key', async (req, r
       outcome: 'failure',
       details: { reason: result.reason },
     });
-    return sendError(res, 401, 'Invalid or revoked access key', 'ACCESS_KEY_INVALID');
+    return refuseKey(res, result.reason);
   }
 
   incCounter('platform_api_key_exchange_total', { result: 'success', principal: result.principalType });
@@ -106,7 +137,7 @@ function attributeToAccount(
 ): void {
   req.user = {
     sub: account.serviceAccountId,
-    email: `${account.serviceAccountName}@service-account.invalid`,
+    email: serviceAccountAddress(account.serviceAccountName),
     organizationId: account.organizationId,
   } as typeof req.user;
 }
@@ -142,13 +173,7 @@ export const rotateKey = withController('Rotate access key', async (req, res) =>
       outcome: 'failure',
       details: { reason: result.reason },
     });
-    // `expiry_invalid` is the caller's mistake, not a credential problem — say
-    // so. Every other refusal answers the same 401 as the exchange, so the
-    // endpoint can't be used to tell a revoked key from an unknown one.
-    if (result.reason === 'expiry_invalid') {
-      return sendError(res, 400, 'expiresIn must be between 60 seconds and 365 days, and no longer than the presented key\'s own lifetime', 'INVALID_EXPIRES_IN');
-    }
-    return sendError(res, 401, 'Invalid or revoked access key', 'ACCESS_KEY_INVALID');
+    return refuseKey(res, result.reason);
   }
 
   incCounter('platform_api_key_rotate_total', { result: 'success' });
@@ -205,21 +230,7 @@ export const revokeKey = withController('Revoke sibling access key', async (req,
       // `keyId` is the key it asked to retire; the target is the key presented.
       details: { reason: result.reason, operation: 'revoke', keyId },
     });
-    if (result.reason === 'self_revoke') {
-      return sendError(
-        res, 400,
-        'A key cannot revoke itself here — rotate first, then revoke the old key with the new one',
-        'SELF_REVOKE_REFUSED',
-      );
-    }
-    if (result.reason === 'newer_sibling') {
-      return sendError(
-        res, 403,
-        'A key can only revoke the keys issued before it — the one it replaced, not a newer sibling',
-        'NEWER_SIBLING_REFUSED',
-      );
-    }
-    return sendError(res, 401, 'Invalid or revoked access key', 'ACCESS_KEY_INVALID');
+    return refuseKey(res, result.reason);
   }
 
   incCounter('platform_api_key_rotate_total', { result: 'revoked' });

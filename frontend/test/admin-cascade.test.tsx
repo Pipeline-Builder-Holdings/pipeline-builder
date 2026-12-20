@@ -12,7 +12,7 @@ import type { AnyFn } from './helpers/mock-fn';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { mockAuthGuard, pageToast } from './helpers/pageMocks';
 import { resolvePageGate } from '../src/lib/page-access';
-import { ApiError } from '../src/lib/api/errors';
+import { ApiError, StepUpRequiredError } from '../src/lib/api/errors';
 import { NAV_SECTIONS } from '../src/lib/nav';
 import CascadePage from '../pages/dashboard/admin/cascade';
 
@@ -174,5 +174,19 @@ describe('Cascade outbox (operators)', () => {
     mockAuthGuard({ accessDenied: { kind: 'permission', permission: 'platform:read', pathname: '/dashboard/admin/cascade' } });
     render(<CascadePage />);
     expect(api.listCascadeLegs).not.toHaveBeenCalled();
+  });
+});
+
+describe('Cascade outbox: a redrive the global step-up dialog replayed', () => {
+  it('says it is queued and re-reads', async () => {
+    // Refused again (the token raced its expiry); the global dialog replays it.
+    const refusal = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    refusal.attachResume(Promise.resolve(ok({ leg: leg({ status: 'pending' }) }, 'Cascade leg to pipeline queued for redelivery')));
+    api.redriveCascadeLeg.mockRejectedValue(refusal);
+    render(<CascadePage />);
+    fireEvent.click(within(await rowOf('org-gone')).getByRole('button', { name: 'Redrive' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm step-up' }));
+    await waitFor(() => expect(pageToast.success).toHaveBeenCalledWith('Cascade leg to pipeline queued for redelivery'));
+    await waitFor(() => expect(api.listCascadeLegs).toHaveBeenCalledTimes(2));
   });
 });

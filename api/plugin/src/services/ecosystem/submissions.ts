@@ -49,7 +49,6 @@ import {
   parseCatalogEditsPart,
   PLUGIN_CATALOG_FIELDS,
   resolveCatalogMetadata,
-  scanPluginSourceHeuristics,
   SYSTEM_ACTOR_ID,
   type DetectedField,
   type HeuristicFinding,
@@ -96,7 +95,7 @@ import { listingOwnerHash, submissions, topInstalledListings, trustedListingsNam
 import { config } from '../../config.js';
 import { DEFAULT_PLUGIN_VERSION } from '../../helpers/default-version.js';
 import { assertListable } from '../../helpers/managed-toolchain.js';
-import { readPackageFiles } from '../../helpers/package-files.js';
+import { scanPackageSource } from '../../helpers/package-files.js';
 import type { ParsedPlugin } from '../../helpers/plugin-spec.js';
 import { deletePluginArtifact, pluginQuarantineBucket, putPluginArtifact, submissionArtifactKey } from '../plugin-artifact-storage.js';
 import { emailPurgeAt, isActiveListing } from './util.js';
@@ -244,7 +243,7 @@ export async function inspectSubmission(zipPath: string, pow: unknown, clientIp:
 async function inspectPackage(zipPath: string): Promise<InspectResult> {
   const plugin = await parseSubmittedZip(zipPath);
   try {
-    const report = scanPluginSourceHeuristics(await readPackageFiles(plugin.extractDir));
+    const report = await scanPackageSource(plugin.extractDir, plugin.dockerfile);
     const name = await submissionNameGate(plugin.pluginSpec.name, null);
     return {
       plugin: {

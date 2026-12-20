@@ -49,14 +49,17 @@ export function PublisherAdvisoriesPanel({ canManage }: { canManage: boolean }) 
     return res.data.listings;
   }, [composing]);
 
+  const withdrawn = () => {
+    setWithdrawing(null);
+    void advisoriesQ.refetch();
+  };
   const withdrawM = useMutation({
     fn: (requestId: string) => api.withdrawPublishRequest(requestId),
     errorFallback: 'Could not withdraw the request',
     toast: { success: 'Advisory request withdrawn', error: true },
-    onSuccess: () => {
-      setWithdrawing(null);
-      void advisoriesQ.refetch();
-    },
+    onSuccess: () => withdrawn(),
+    // Refused for step-up and confirmed in the global dialog: the replay withdrew it.
+    onStepUpResumed: () => withdrawn(),
   });
   const busy = withdrawM.pending;
   const withdraw = async () => {

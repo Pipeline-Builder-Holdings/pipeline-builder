@@ -11,6 +11,7 @@ import { useToast } from '@/components/ui/Toast';
 import { LoadingPage } from '@/components/ui/Loading';
 import { DashboardLayout } from '@/components/ui/DashboardLayout';
 import { Button } from '@/components/ui/Button';
+import { isAppendOnlyRepo } from '@/components/registry/append-only';
 import { RepositoryList, type RepositoryListHandle } from '@/components/registry/RepositoryList';
 import { TagTable } from '@/components/registry/TagTable';
 import { ManifestDetail } from '@/components/registry/ManifestDetail';
@@ -30,7 +31,13 @@ import { useTagsWithMetadata } from '@/hooks/useTagsWithMetadata';
 import api, { ApiError } from '@/lib/api';
 import { useUnmountedRef } from '@/hooks/useUnmountedRef';
 
-type HealthState = 'checking' | 'ok' | 'error';
+/** The registry probe's states, as the header badge shows them. */
+const HEALTH = {
+  checking: { color: 'bg-gray-400', label: 'Checking…' },
+  ok: { color: 'bg-green-500', label: 'Registry OK' },
+  error: { color: 'bg-red-500', label: 'Registry error' },
+} as const;
+type HealthState = keyof typeof HEALTH;
 
 const RECENT_ACTIONS_MAX = 20;
 
@@ -220,7 +227,8 @@ export default function RegistryPage() {
   const onDeleted = (digest?: string) => {
     const ref = deleteTag;
     setDeleteTag(null);
-    setQuery({ tag: null, platform: null });
+    // Another tag's manifest may be open: only a deleted one is closed.
+    if (ref === tag) setQuery({ tag: null, platform: null });
     refreshTags();
     if (repo && ref) {
       toast.success(`Deleted ${repo}:${ref}`);
@@ -317,7 +325,7 @@ export default function RegistryPage() {
           if (tag && canCopy) { e.preventDefault(); setCopyTag(tag); }
           break;
         case 'd':
-          if (tag && canPurge) { e.preventDefault(); setDeleteTag(tag); }
+          if (tag && repo && canPurge && !isAppendOnlyRepo(repo)) { e.preventDefault(); setDeleteTag(tag); }
           break;
         case '/': {
           e.preventDefault();
@@ -329,7 +337,7 @@ export default function RegistryPage() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [tag, copyTag, deleteTag, bulkDelete, shortcutsOpen, deleteRepo, gcOpen, storageOpen, canCopy, canPurge]);
+  }, [repo, tag, copyTag, deleteTag, bulkDelete, shortcutsOpen, deleteRepo, gcOpen, storageOpen, canCopy, canPurge]);
 
   if (accessDenied) return <AccessDenied denial={accessDenied} />;
   // A 403 from the registry service itself, not from this page's gate: the
@@ -505,11 +513,7 @@ export default function RegistryPage() {
 }
 
 function HealthBadge({ state }: { state: HealthState }) {
-  const { color, label } = state === 'checking'
-    ? { color: 'bg-gray-400', label: 'Checking…' }
-    : state === 'ok'
-      ? { color: 'bg-green-500', label: 'Registry OK' }
-      : { color: 'bg-red-500', label: 'Registry error' };
+  const { color, label } = HEALTH[state];
   return (
     <span className="inline-flex items-center gap-2 text-xs text-fg-muted">
       <span className={`w-2 h-2 rounded-full ${color}`} aria-hidden />

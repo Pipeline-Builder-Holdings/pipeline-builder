@@ -28,6 +28,9 @@ interface Props {
   onSaved?: () => void;
 }
 
+/** What both the create and the edit answer. */
+type SaveResponse = Awaited<ReturnType<typeof api.putOrgIdpConfig>>;
+
 /**
  * Sysadmin modal for managing an org's SSO / IdP configuration.
  *
@@ -86,10 +89,22 @@ export function OrgIdpConfigModal({ org, onClose, onSaved }: Props) {
 
   // The validated write (built by `handleSave`) runs through here once the
   // step-up dialog confirms.
+  const finished = () => { onSaved?.(); onClose(); };
+  const saved = (res: SaveResponse) => {
+    showIdpSaveWarnings(res, toast);
+    finished();
+  };
   const save = useMutation({
-    fn: (write: () => Promise<void>) => write(),
+    fn: async (write: () => Promise<SaveResponse>) => {
+      const res = await write();
+      if (!res.success) throw new Error(res.message || (existing ? 'Patch failed' : 'Create failed'));
+      return res;
+    },
     scopeKey: org.id,
-    onSuccess: () => { onSaved?.(); onClose(); },
+    onSuccess: saved,
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the write: finish here as a direct one does.
+    onStepUpResumed: (replay) => saved(replay as SaveResponse),
     onError: (_e, message) => setError(message),
   });
   const { run: runSave } = save;
@@ -116,7 +131,7 @@ export function OrgIdpConfigModal({ org, onClose, onSaved }: Props) {
       : { discoveryUrl: provider === 'generic-oidc' ? (discoveryUrl || undefined) : undefined, region: undefined, userPoolId: undefined };
 
     setPendingWrite(() => async (stepUpToken: string) => {
-      await runSave(async () => {
+      await runSave(() => {
         if (existing) {
           // PATCH — only send the fields that changed; clientSecret only when supplied.
           const patch: Partial<{ provider: IdpProvider; clientId: string; clientSecret: string; discoveryUrl: string; region: string; userPoolId: string; allowedEmailDomains: string[]; enabled: boolean }> = {
@@ -124,22 +139,17 @@ export function OrgIdpConfigModal({ org, onClose, onSaved }: Props) {
             allowedEmailDomains: domains, enabled,
           };
           if (clientSecret.trim()) patch.clientSecret = clientSecret;
-          const res = await api.patchOrgIdpConfig(org.id, patch, stepUpToken);
-          if (!res.success) throw new Error(res.message || 'Patch failed');
-          showIdpSaveWarnings(res, toast);
-        } else {
-          const res = await api.putOrgIdpConfig(org.id, {
-            provider, clientId, clientSecret,
-            ...providerFields,
-            allowedEmailDomains: domains, enabled,
-          }, stepUpToken);
-          if (!res.success) throw new Error(res.message || 'Create failed');
-          showIdpSaveWarnings(res, toast);
+          return api.patchOrgIdpConfig(org.id, patch, stepUpToken);
         }
+        return api.putOrgIdpConfig(org.id, {
+          provider, clientId, clientSecret,
+          ...providerFields,
+          allowedEmailDomains: domains, enabled,
+        }, stepUpToken);
       });
       setPendingWrite(null);
     });
-  }, [org.id, provider, clientId, clientSecret, discoveryUrl, region, userPoolId, allowedEmailDomains, enabled, existing, toast, runSave]);
+  }, [org.id, provider, clientId, clientSecret, discoveryUrl, region, userPoolId, allowedEmailDomains, enabled, existing, runSave]);
 
   const remove = useMutation({
     fn: async (stepUpToken: string) => {
@@ -147,7 +157,9 @@ export function OrgIdpConfigModal({ org, onClose, onSaved }: Props) {
       if (!res.success) throw new Error(res.message || 'Delete failed');
     },
     scopeKey: org.id,
-    onSuccess: () => { onSaved?.(); onClose(); },
+    onSuccess: finished,
+    onStepUpResumed: finished,
+    onStepUpAbandoned: () => setConfirmRemove(false),
     onError: (_e, message) => { setError(message); setConfirmRemove(false); },
   });
   const handleDelete = remove.run;

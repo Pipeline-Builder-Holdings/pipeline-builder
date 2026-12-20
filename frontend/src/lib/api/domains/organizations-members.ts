@@ -3,7 +3,7 @@
 
 import type { ApiCore } from '../core';
 import { buildQuery } from '../util';
-import type { ApiResponse, OrganizationMember, MemberTeam, OrganizationRole } from '@/types';
+import type { ApiResponse, PageInfo, OrganizationMember, MemberTeam, OrganizationRole } from '@/types';
 import type { OrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 
 /**
@@ -36,7 +36,7 @@ export function organizationMembersApi(core: ApiCore) {
     ) => {
       return core.request<ApiResponse<{
         members: OrganizationMember[];
-        pagination: { total: number; offset: number; limit: number; hasMore: boolean };
+        pagination: PageInfo;
       }>>(`/api/organization/${encodeURIComponent(orgId)}/members${buildQuery(params)}`, { signal: opts?.signal });
     },
 
@@ -63,7 +63,7 @@ export function organizationMembersApi(core: ApiCore) {
     },
 
     removeMemberFromOrganization: async (orgId: string, userId: string) => {
-      return core.request<ApiResponse<{ message: string }>>(`/api/organization/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}`, {
+      return core.request<ApiResponse<undefined>>(`/api/organization/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}`, {
         method: 'DELETE',
       });
     },
@@ -96,7 +96,7 @@ export function organizationMembersApi(core: ApiCore) {
     ) => {
       return core.request<ApiResponse<{
         roles: OrganizationRole[];
-        pagination: { total: number; offset: number; limit: number; hasMore: boolean };
+        pagination: PageInfo;
       }>>(`/api/organization/${encodeURIComponent(orgId)}/roles${buildQuery(params)}`, { signal: opts?.signal });
     },
 
@@ -118,7 +118,7 @@ export function organizationMembersApi(core: ApiCore) {
 
     /** Delete a custom role (built-in roles can't be deleted). */
     deleteRole: async (orgId: string, roleId: string) => {
-      return core.request<ApiResponse<{ message: string }>>(`/api/organization/${encodeURIComponent(orgId)}/roles/${encodeURIComponent(roleId)}`, {
+      return core.request<ApiResponse<undefined>>(`/api/organization/${encodeURIComponent(orgId)}/roles/${encodeURIComponent(roleId)}`, {
         method: 'DELETE',
       });
     },
@@ -134,21 +134,21 @@ export function organizationMembersApi(core: ApiCore) {
     /** Remove a user from a role. Recomputes their role; leaving Superadmins
      *  (system org) also clears their platform-admin flag. */
     removeRoleMember: async (orgId: string, roleId: string, userId: string) => {
-      return core.request<ApiResponse<{ message: string }>>(`/api/organization/${encodeURIComponent(orgId)}/roles/${encodeURIComponent(roleId)}/members/${encodeURIComponent(userId)}`, {
+      return core.request<ApiResponse<undefined>>(`/api/organization/${encodeURIComponent(orgId)}/roles/${encodeURIComponent(roleId)}/members/${encodeURIComponent(userId)}`, {
         method: 'DELETE',
       });
     },
 
     /** Deactivate a member (soft removal — keeps record, revokes access). */
     deactivateMember: async (orgId: string, userId: string) => {
-      return core.request<ApiResponse<{ message: string }>>(`/api/organization/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}/deactivate`, {
+      return core.request<ApiResponse<undefined>>(`/api/organization/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}/deactivate`, {
         method: 'PATCH',
       });
     },
 
     /** Reactivate a previously deactivated member. */
     activateMember: async (orgId: string, userId: string) => {
-      return core.request<ApiResponse<{ message: string }>>(`/api/organization/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}/activate`, {
+      return core.request<ApiResponse<undefined>>(`/api/organization/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}/activate`, {
         method: 'PATCH',
       });
     },

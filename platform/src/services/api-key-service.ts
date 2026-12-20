@@ -32,12 +32,13 @@ import { Types } from 'mongoose';
 import { MFA_REQUIRED_FOR_ORG } from './auth-errors.js';
 import { PROFILE_PAT_LIMIT, PROFILE_USER_NOT_FOUND } from './user-errors.js';
 import { config } from '../config/index.js';
+import { serviceAccountAddress } from '../constants/service-account-address.js';
+import type { CredentialStatus } from '../constants/vocabulary.js';
 import type { ClientInfo } from '../helpers/client-info.js';
 import { publishAccessKeyRevocation } from '../helpers/session-revocation.js';
 import { PersonalAccessToken, User, type PersonalAccessTokenData } from '../models/index.js';
 import { enforceOrgAssurance, signApiKeyToken, signServiceAccountToken, type SessionAuth } from './session/access-tokens.js';
 import { resolveOrgMembership } from './session/membership-context.js';
-import type { CredentialStatus } from '../constants/vocabulary.js';
 
 const logger = createLogger('api-key-service');
 
@@ -579,7 +580,7 @@ class ApiKeyService {
       keyId: String(record._id),
       keyName: record.name,
       userId: resolved.context.id,
-      userEmail: `${resolved.context.name}@service-account.invalid`,
+      userEmail: serviceAccountAddress(resolved.context.name),
       principalType: 'service_account',
       serviceAccountName: resolved.context.name,
       organizationId: resolved.context.organizationId,

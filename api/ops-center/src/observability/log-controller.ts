@@ -19,6 +19,8 @@
  */
 
 import {
+  createLogger,
+  errorMessage,
   isSystemAdmin,
   parsePage,
   parseQueryIntClamped,
@@ -42,6 +44,8 @@ import { REQUEST_LIMITS } from '../config/request-limits.js';
 import { audit } from '../helpers/audit.js';
 import { ensureAuthenticated, withController } from '../helpers/controller-helper.js';
 import { listLiveOrgIds } from '../services/platform-client.js';
+
+const logger = createLogger('log-controller');
 
 /**
  * How far back a log query may reach: Loki's own retention, read from the SAME
@@ -448,6 +452,7 @@ export const logExport = withController('Log export', async (req, res) => {
   let bytes = 0;
   let lines = 0;
   let truncated = false;
+  let readFailed = false;
   // The client went away mid-download: stop reading Loki and write nothing more.
   let clientGone = false;
   try {
@@ -480,8 +485,10 @@ export const logExport = withController('Log export', async (req, res) => {
         if (res.destroyed) { clientGone = true; truncated = true; break; }
       }
     }
-  } catch {
+  } catch (err) {
+    readFailed = true;
     truncated = true;
+    logger.warn('Log export cut short: the log store read failed', { lines, bytes, error: errorMessage(err) });
   } finally {
     // A `break` leaves the walk suspended at its yield; close it.
     await pages.return(undefined).catch(() => undefined);
@@ -492,7 +499,9 @@ export const logExport = withController('Log export', async (req, res) => {
 
   if (!clientGone) {
     if (truncated) {
-      const note = `hit the export cap (${EXPORT_MAX_BYTES} bytes / ${EXPORT_MAX_ENTRIES} lines / ${EXPORT_DEADLINE_MS}ms). Narrow the range or filter.`;
+      const note = readFailed
+        ? 'the log store failed part-way through this export. Try again.'
+        : `hit the export cap (${EXPORT_MAX_BYTES} bytes / ${EXPORT_MAX_ENTRIES} lines / ${EXPORT_DEADLINE_MS}ms). Narrow the range or filter.`;
       // JSONL stays JSON on every line, so the marker is an object there.
       res.write(format === 'jsonl' ? `${JSON.stringify({ truncated: true, note })}\n` : `# TRUNCATED — ${note}\n`);
     }

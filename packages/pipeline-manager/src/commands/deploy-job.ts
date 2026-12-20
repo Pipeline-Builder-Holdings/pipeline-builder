@@ -84,6 +84,7 @@ import { assertShellSafe, shellQuote } from '../config/cli.constants.js';
 import type { Pipeline } from '../types/index.js';
 import type { PlatformReadClient } from '../utils/api-client.js';
 import { envAwsRegion } from '../utils/aws-env.js';
+import { errName } from '../utils/aws-error.js';
 import { cdkBootstrapRoleArn, readBootstrapVersion } from '../utils/cdk-bootstrap.js';
 import { executeCdkShellCommand, boilerplateAppArg } from '../utils/cdk-utils.js';
 import { assemblyStack, dockerImageAssetCount, templateSecretNames } from '../utils/deploy-assembly.js';
@@ -152,7 +153,6 @@ class JobFailure extends Error {
   }
 }
 
-const errName = (err: unknown): string => String((err as { name?: string })?.name ?? '');
 const ACCESS_DENIED = new Set(['AccessDenied', 'AccessDeniedException', 'UnauthorizedOperation', 'AuthorizationErrorException', 'KMSInvalidStateException']);
 const isAccessDenied = (err: unknown): boolean => ACCESS_DENIED.has(errName(err));
 

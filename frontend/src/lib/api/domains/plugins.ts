@@ -8,7 +8,7 @@ import type { TidyPreviewView, TidySettings, TidySettingsWrite, TidySummaryView 
 import { buildQuery, type ProposedByOptions } from '../util';
 import { ApiError } from '../errors';
 import type {
-  ApiResponse, Criticality, EntityLink, Lifecycle, OwnerType, Plugin, PluginCatalogEdits, PluginInspectResult, QueueStatus, Visibility,
+  ApiResponse, PageInfo, Criticality, EntityLink, Lifecycle, OwnerType, Plugin, PluginCatalogEdits, PluginInspectResult, QueueStatus, Visibility,
 } from '@/types';
 import type { LookupWarning, VulnSeverity } from '@/lib/plugin-vulns';
 import type { BuildClass, BuildSize, BuildTriageCategory } from '@pipeline-builder/api-core/build-catalog';
@@ -117,7 +117,7 @@ export function pluginsApi(core: ApiCore) {
      *  `orgId`/`name`/`version`, so a list view that renders the URI must ask for
      *  those three. `nextCursor` is present when `hasMore` (keyset paging). */
     listPlugins: async (params?: Record<string, string>, opts?: { signal?: AbortSignal }) => {
-      return core.request<ApiResponse<{ plugins: Plugin[]; pagination: { total: number; limit: number; offset: number; hasMore: boolean; nextCursor?: string } }>>(`/api/plugins${buildQuery(params)}`, { signal: opts?.signal });
+      return core.request<ApiResponse<{ plugins: Plugin[]; pagination: PageInfo & { nextCursor?: string } }>>(`/api/plugins${buildQuery(params)}`, { signal: opts?.signal });
     },
 
     getPluginById: async (id: string) => {
@@ -219,7 +219,7 @@ export function pluginsApi(core: ApiCore) {
      */
     cancelBuild: async (jobId: string, tier?: string) => {
       return core.request<ApiResponse<{ jobId: string; tier: string; outcome: 'removed' | 'cancelling' }>>(
-        `/api/plugins/queue/${encodeURIComponent(jobId)}/cancel${tier ? `?tier=${encodeURIComponent(tier)}` : ''}`,
+        `/api/plugins/queue/${encodeURIComponent(jobId)}/cancel${buildQuery({ tier })}`,
         { method: 'POST' },
       );
     },
@@ -290,7 +290,7 @@ export function pluginsApi(core: ApiCore) {
      */
     retryFailedJob: async (jobId: string, tier?: string) => {
       return core.request<ApiResponse<{ retried: boolean; failedJobId: string; newJobId: string }>>(
-        `/api/plugins/queue/failed/${encodeURIComponent(jobId)}/retry${tier ? `?tier=${encodeURIComponent(tier)}` : ''}`,
+        `/api/plugins/queue/failed/${encodeURIComponent(jobId)}/retry${buildQuery({ tier })}`,
         { method: 'POST' },
       );
     },
@@ -301,7 +301,7 @@ export function pluginsApi(core: ApiCore) {
      */
     dismissFailedJob: async (jobId: string, tier?: string) => {
       return core.request<ApiResponse<{ dismissed: boolean; failedJobId: string; contextReleased: boolean; retryingViaDlq: boolean }>>(
-        `/api/plugins/queue/failed/${encodeURIComponent(jobId)}${tier ? `?tier=${encodeURIComponent(tier)}` : ''}`,
+        `/api/plugins/queue/failed/${encodeURIComponent(jobId)}${buildQuery({ tier })}`,
         { method: 'DELETE' },
       );
     },
@@ -614,9 +614,7 @@ export function pluginsApi(core: ApiCore) {
      * `stage` filters to one stage or a comma list. `plugins:read`.
      */
     listPluginRemediations: async (query: PluginRemediationListQuery = {}, opts?: { signal?: AbortSignal }) => {
-      const params: Record<string, string> = {};
-      for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== '') params[k] = String(v);
-      return core.request<ApiResponse<PluginRemediationList>>(`/api/plugins/remediations${buildQuery(params)}`, { signal: opts?.signal });
+      return core.request<ApiResponse<PluginRemediationList>>(`/api/plugins/remediations${buildQuery({ ...query })}`, { signal: opts?.signal });
     },
 
     /** The remediation's patch diff as text (404 when none is stored). Never the source ZIP. `plugins:read`. */

@@ -33,7 +33,8 @@ import { deployedPipelineNames } from '@pipeline-builder/pipeline-core';
 import { ManagedToolchainError, resolveManagedToolchain } from '@pipeline-builder/pipeline-data';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
-import { requireRunnersAvailable, sendRunnerError } from './runner-routes.js';
+import { requireRunnersAvailable, sendRunnerError, withRunnerRoute } from './runner-routes.js';
+import { findOwnPipeline } from '../helpers/own-pipeline.js';
 import { UUID } from '../helpers/patterns.js';
 import { pipelineOrganizationOf } from '../helpers/pipeline-organization.js';
 import { checkPipelineUpdateCompliance } from '../helpers/pipeline-update-compliance.js';
@@ -45,7 +46,6 @@ import { RunnerRouteError } from '../runners/routing.js';
 import { listSourceOptions } from '../runners/source-options.js';
 import { extractPluginNames } from '../services/auto-plugin-service.js';
 import { pipelineRegistryService } from '../services/pipeline-registry-service.js';
-import { pipelineService } from '../services/pipeline-service.js';
 import { findPlaceholderPluginNames } from '../services/plugin-lookup-service.js';
 
 
@@ -74,8 +74,7 @@ const parentOf = (req: Request): { parentOrgId?: string } => (req.user?.parentOr
 async function ownPipeline(req: Request, orgId: string) {
   const id = (getParam(req.params, 'pipelineId') ?? '').toLowerCase();
   if (!UUID.test(id)) return null;
-  const row = await pipelineService.findById(id, orgId);
-  return row && row.orgId.toLowerCase() === orgId.toLowerCase() ? row : null;
+  return findOwnPipeline(id, orgId);
 }
 
 type PipelineRow = NonNullable<Awaited<ReturnType<typeof ownPipeline>>>;
@@ -125,36 +124,26 @@ export function createDeployRoutes(): Router {
     return sendSuccess(res, 200, dto);
   }));
 
-  router.get('/source-options', ...base, requirePermission('pipelines:write'), withRoute(async ({ req, res, orgId, userId }) => {
+  router.get('/source-options', ...base, requirePermission('pipelines:write'), withRunnerRoute(async ({ req, res, orgId, userId }) => {
     const q = SourceOptionsQuery.safeParse(req.query ?? {});
     if (!q.success) return sendBadRequest(res, q.error.issues[0]?.message ?? 'Invalid query', ErrorCode.VALIDATION_ERROR);
-    try {
-      const dto: SourceOptionsDto = await listSourceOptions(runnerDeps(), {
-        orgId, ...parentOf(req), userId, ...q.data,
-      });
-      res.setHeader('Cache-Control', 'no-store');
-      return sendSuccess(res, 200, dto);
-    } catch (err) {
-      if (sendRunnerError(res, err)) return;
-      throw err;
-    }
+    const dto: SourceOptionsDto = await listSourceOptions(runnerDeps(), {
+      orgId, ...parentOf(req), userId, ...q.data,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    return sendSuccess(res, 200, dto);
   }));
 
-  router.get('/:pipelineId/source-options', ...base, requirePermission('pipelines:write'), withRoute(async ({ req, res, orgId, userId }) => {
+  router.get('/:pipelineId/source-options', ...base, requirePermission('pipelines:write'), withRunnerRoute(async ({ req, res, orgId, userId }) => {
     const row = await ownPipeline(req, orgId);
     if (!row) return notFound(res);
     const q = SourceOptionsQuery.safeParse(req.query ?? {});
     if (!q.success) return sendBadRequest(res, q.error.issues[0]?.message ?? 'Invalid query', ErrorCode.VALIDATION_ERROR);
-    try {
-      const dto: SourceOptionsDto = await listSourceOptions(runnerDeps(), {
-        orgId, ...parentOf(req), userId, pipelineId: row.id, source: sourceOf(row), ...q.data,
-      });
-      res.setHeader('Cache-Control', 'no-store');
-      return sendSuccess(res, 200, dto);
-    } catch (err) {
-      if (sendRunnerError(res, err)) return;
-      throw err;
-    }
+    const dto: SourceOptionsDto = await listSourceOptions(runnerDeps(), {
+      orgId, ...parentOf(req), userId, pipelineId: row.id, source: sourceOf(row), ...q.data,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    return sendSuccess(res, 200, dto);
   }));
 
   router.get('/:pipelineId/deploy-targets', ...base, requirePermission('pipelines:write'), withRoute(async ({ req, res, orgId, userId }) => {
@@ -263,27 +252,22 @@ export function createDeployRoutes(): Router {
   }));
 
   router.post('/:pipelineId/deploys/:requestId/cancel', ...base, requirePermission('pipelines:write'), audited('pipeline.deploy.cancel'),
-    withRoute(async ({ req, res, ctx, orgId, userId }) => {
+    withRunnerRoute(async ({ req, res, ctx, orgId, userId }) => {
       const pipelineId = (getParam(req.params, 'pipelineId') ?? '').toLowerCase();
       const requestId = getParam(req.params, 'requestId') ?? '';
       const deps = runnerDeps();
-      try {
-        const pair = await cancelDeploy(deps, orgId, pipelineId, requestId, userId);
-        const runner = pair.request.runnerId ? await deps.store.getRunner(pair.request.runnerId) : null;
-        ctx.log('COMPLETED', 'Deploy cancel requested', { requestId, status: pair.request.status });
-        recordAudit({
-          action: 'pipeline.deploy.cancel',
-          actorId: actorId({ userId }),
-          orgId,
-          targetType: 'pipeline',
-          targetId: pair.request.pipelineId,
-          details: { pipelineId: pair.request.pipelineId, requestId, runnerId: pair.request.runnerId, status: pair.request.status, stage: pair.deploy.stage },
-        });
-        return sendSuccess(res, 200, deployDto(pair.request, pair.deploy, runner));
-      } catch (err) {
-        if (sendRunnerError(res, err)) return;
-        throw err;
-      }
+      const pair = await cancelDeploy(deps, orgId, pipelineId, requestId, userId);
+      const runner = pair.request.runnerId ? await deps.store.getRunner(pair.request.runnerId) : null;
+      ctx.log('COMPLETED', 'Deploy cancel requested', { requestId, status: pair.request.status });
+      recordAudit({
+        action: 'pipeline.deploy.cancel',
+        actorId: actorId({ userId }),
+        orgId,
+        targetType: 'pipeline',
+        targetId: pair.request.pipelineId,
+        details: { pipelineId: pair.request.pipelineId, requestId, runnerId: pair.request.runnerId, status: pair.request.status, stage: pair.deploy.stage },
+      });
+      return sendSuccess(res, 200, deployDto(pair.request, pair.deploy, runner));
     }));
 
   return router;

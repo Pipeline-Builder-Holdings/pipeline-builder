@@ -133,11 +133,17 @@ export abstract class ImpersonatingClient extends RefreshingClient {
    */
   async stopImpersonation(): Promise<void> {
     if (typeof window === 'undefined') return;
+    const requestId = this.getImpersonationRequestId();
     setImpersonationSession(null);
     writeStore('session', IMPERSONATION_REQUEST_KEY, null);
     this.accessToken = null;
     if (await this.restoreSession()) return;
-    this.clearTokens();
+    // Marker still there: the auth service could not be reached, and the
+    // operator's session is intact. Signing out (which every tab hears) would
+    // throw it away — load a page that restores it instead, and leave the
+    // request id for that page to revoke (`revokeOrphanedImpersonation`).
+    if (this.hasSessionMarker()) writeStore('session', IMPERSONATION_REQUEST_KEY, requestId);
+    else this.clearTokens();
     window.location.href = '/';
   }
 
@@ -162,7 +168,7 @@ export abstract class ImpersonatingClient extends RefreshingClient {
 
     await this.stopImpersonation();
     // Without the operator's own token there is nothing authorized to revoke
-    // with; stopImpersonation has already signed out in that case.
+    // with; stopImpersonation has already left the page in that case.
     if (!requestId || !this.accessToken) return;
 
     try {

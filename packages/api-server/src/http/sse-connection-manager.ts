@@ -138,6 +138,24 @@ export const SSE_REQUEST_ID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-
 
 export type { CreateTicketResult };
 
+/**
+ * Why {@link SSEManager} refuses a stream, with the log stream's HTTP answer.
+ * One row per reason (also the `sse_connection_rejected_total` label), so a new
+ * cap cannot ship without a readable answer.
+ */
+const SSE_CLIENT_REFUSALS = {
+  'request-limit': { status: 429, body: 'Too many connections for this request' },
+  'total-cap': { status: 503, body: 'Log streaming subsystem at capacity' },
+  'org-cap': { status: 429, body: 'Too many SSE connections for this organization' },
+} as const satisfies Record<string, { status: number; body: string }>;
+const SHUTTING_DOWN = { status: 503, body: 'Shutting down' } as const;
+type SseClientRefusal = keyof typeof SSE_CLIENT_REFUSALS;
+
+/** A frame stamped now. */
+function framePayload(type: SSEEventType, message: string, data?: unknown): SSEPayload {
+  return { ts: new Date().toISOString(), type, message, data };
+}
+
 /** True once the response can no longer carry frames (ended, or its socket closed). */
 function isGone(res: Response): boolean {
   return res.writableEnded === true || (res as { destroyed?: boolean }).destroyed === true;
@@ -314,6 +332,22 @@ export class SSEManager {
    * @returns true if client was added, false if rejected (limit reached)
    */
   addClient(requestId: string, res: Response, rawOrgId?: string, maxClientsForSubject: number = this.maxClientsPerRequest): boolean {
+    return this.attach(requestId, res, rawOrgId, maxClientsForSubject) === undefined;
+  }
+
+  /** The cap a new client would exceed, if any. */
+  private refusalFor(subjectClients: number, maxClientsForSubject: number, orgId: string | undefined): SseClientRefusal | undefined {
+    if (subjectClients >= maxClientsForSubject) return 'request-limit';
+    // Process-wide cap: protects fd table + memory from runaway dashboards.
+    if (this.totalClients() >= this.maxTotalClients) return 'total-cap';
+    // Per-org cap: prevents one noisy org from monopolizing process-wide slots.
+    // Streams that never identify with an org stay subject to the ceilings above.
+    if (orgId && this.getOrgClientCount(orgId) >= this.maxClientsPerOrg) return 'org-cap';
+    return undefined;
+  }
+
+  /** {@link addClient}, answering WHY a client was not registered (`gone`: nobody is left to answer). */
+  private attach(requestId: string, res: Response, rawOrgId: string | undefined, maxClientsForSubject: number): SseClientRefusal | 'closed' | 'gone' | undefined {
     // The per-org cap is keyed by the canonical id, so two spellings of one
     // org can't each get a full allowance.
     const orgId = normalizeOrgId(rawOrgId);
@@ -323,40 +357,19 @@ export class SSEManager {
     // registers under one and every send()/relay writes to another, dropping all
     // frames. Normalizing here (and in send/sendLocal/closeRequest/etc.) unifies them.
     requestId = normalizeRequestId(requestId);
-    if (this.closed) return false;
+    if (this.closed) return 'closed';
     // A response that already closed never emits 'close' again, so registering
     // it would leak the entry (and its per-org slot) until the cleanup sweep.
-    if (isGone(res)) return false;
+    if (isGone(res)) return 'gone';
     const existing = this.clients.get(requestId) || [];
 
-    // Check client limit
-    if (existing.length >= maxClientsForSubject) {
-      logger.warn(`Client limit reached for request ${requestId} (max: ${maxClientsForSubject})`);
-      incCounter('sse_connection_rejected_total', { reason: 'request-limit' });
-      return false;
+    const refusal = this.refusalFor(existing.length, maxClientsForSubject, orgId);
+    if (refusal) {
+      logger.warn('SSE connection refused', { reason: refusal, requestId, orgId });
+      incCounter('sse_connection_rejected_total', { reason: refusal });
+      return refusal;
     }
-
-    // Process-wide cap: protects fd table + memory from runaway dashboards.
-    if (this.totalClients() >= this.maxTotalClients) {
-      logger.warn(`Total SSE client cap reached (max: ${this.maxTotalClients}); rejecting new connection`);
-      incCounter('sse_connection_rejected_total', { reason: 'total-cap' });
-      return false;
-    }
-
-    // Per-org cap: prevents one noisy org from monopolizing process-wide
-    // slots. Enforced only when orgId is known — service-internal / anonymous
-    // streams that never identify with an orgId stay subject to the global
-    // ceilings above. Reserve atomically before insert so two concurrent
-    // requests at the limit can't both succeed.
-    if (orgId) {
-      const orgCurrent = this.orgClientCounts.get(orgId) ?? 0;
-      if (orgCurrent >= this.maxClientsPerOrg) {
-        logger.warn(`Per-org SSE client cap reached for ${orgId} (max: ${this.maxClientsPerOrg}); rejecting new connection`);
-        incCounter('sse_connection_rejected_total', { reason: 'org-cap' });
-        return false;
-      }
-      this.orgClientCounts.set(orgId, orgCurrent + 1);
-    }
+    if (orgId) this.orgClientCounts.set(orgId, (this.orgClientCounts.get(orgId) ?? 0) + 1);
 
     // Create timeout for this client
     const clientId = uuid();
@@ -397,7 +410,7 @@ export class SSEManager {
     this.updateActiveGauge();
 
     logger.debug(`Client ${clientId} connected for request ${requestId} (total: ${existing.length})`);
-    return true;
+    return undefined;
   }
 
   /**
@@ -457,12 +470,7 @@ export class SSEManager {
    */
   send(requestId: string, type: SSEEventType, message: string, data?: unknown): number {
     requestId = normalizeRequestId(requestId); // unify producer/consumer key forms
-    const payload: SSEPayload = {
-      ts: new Date().toISOString(),
-      type,
-      message,
-      data,
-    };
+    const payload = framePayload(type, message, data);
 
     // Deliver to LOCAL clients first, then relay the SAME payload to other pods
     // so an EventSource attached on a different replica also receives it. The
@@ -490,7 +498,7 @@ export class SSEManager {
     const org = normalizeOrgId(orgId);
     if (!org) return 0;
     requestId = normalizeRequestId(requestId);
-    const payload: SSEPayload = { ts: new Date().toISOString(), type, message, data };
+    const payload = framePayload(type, message, data);
     const sentCount = this.sendLocal(requestId, payload, org);
     this.publishRelay({ origin: this.nodeId, kind: 'send', requestId, orgId: org, payload });
     return sentCount;
@@ -550,12 +558,7 @@ export class SSEManager {
    * @returns Total number of clients the message was sent to
    */
   broadcast(type: SSEEventType, message: string, data?: unknown): number {
-    const payload: SSEPayload = {
-      ts: new Date().toISOString(),
-      type,
-      message,
-      data,
-    };
+    const payload = framePayload(type, message, data);
     // Deliver to local clients, then relay a single broadcast frame so EVERY pod
     // re-emits to ALL of its own clients — a per-requestId relay would miss
     // subjects that only exist on other replicas.
@@ -591,7 +594,7 @@ export class SSEManager {
     // LOCAL only: this closes this pod's clients, so the final frame is for them
     // (relaying it would push a COMPLETED to other pods' still-open streams).
     if (finalMessage) {
-      this.sendLocal(requestId, { ts: new Date().toISOString(), type: 'COMPLETED', message: finalMessage });
+      this.sendLocal(requestId, framePayload('COMPLETED', finalMessage));
     }
 
     // Read the entry AFTER the final write: sendLocal removes (and un-counts)
@@ -616,12 +619,10 @@ export class SSEManager {
    * Get statistics about current connections
    */
   getStats(): SSEManagerStats {
-    let totalClients = 0;
     let oldestConnection: number | null = null;
     const now = Date.now();
 
     for (const clients of this.clients.values()) {
-      totalClients += clients.length;
       for (const client of clients) {
         const age = now - client.connectedAt;
         if (oldestConnection === null || age > oldestConnection) {
@@ -632,7 +633,7 @@ export class SSEManager {
 
     return {
       totalRequests: this.clients.size,
-      totalClients,
+      totalClients: this.totalClients(),
       oldestConnectionMs: oldestConnection,
     };
   }
@@ -674,7 +675,7 @@ export class SSEManager {
       // Shutting down: the open streams were just closed, and one opened now
       // would hold `server.close` open until the force-exit timer.
       if (this.closed) {
-        res.status(503).end('Shutting down');
+        res.status(SHUTTING_DOWN.status).end(SHUTTING_DOWN.body);
         return;
       }
 
@@ -699,54 +700,19 @@ export class SSEManager {
         res.status(401).end('Invalid or expired ticket');
         return;
       }
-      const orgId = consumed.orgId;
 
-      // The redeem above awaits the ticket store (Redis across pods). A client
-      // that disconnected in that window already fired 'close', so a client
-      // registered now would hang a listener that never fires and hold its
-      // per-org slot until the idle timeout. Nobody is left to stream to.
-      if (isGone(res)) return;
-
-      // Pre-flight per-request cap so we can return 429 before flushing
-      // SSE headers (after headers are flushed the client can't read a 429).
-      //
-      // NORMALIZE first: `addClient` keys the map on the normalized form
-      // (dashes stripped), so reading the raw `requestId` here always found 0
-      // for a client using the dashed form. The cap was then only caught inside
-      // `addClient` — AFTER `flushHeaders()` — which is exactly the case this
-      // pre-flight exists to avoid: the client got a silently-closed stream
-      // instead of a 429.
-      const existing = this.clients.get(normalizeRequestId(requestId)) || [];
-      if (existing.length >= this.maxClientsPerRequest) {
-        logger.warn(`Client limit reached for request ${requestId} (max: ${this.maxClientsPerRequest})`);
-        res.status(429).end('Too many connections for this request');
+      // Registered BEFORE the SSE headers flush: once they are out the response is
+      // a 200 and a refusal can only close it, which EventSource retries with a
+      // spent ticket. A client that left while its ticket was redeemed is `gone`.
+      const refusal = this.attach(requestId, res, consumed.orgId, this.maxClientsPerRequest);
+      if (refusal === 'gone') return;
+      if (refusal) {
+        const { status, body } = refusal === 'closed' ? SHUTTING_DOWN : SSE_CLIENT_REFUSALS[refusal];
+        res.status(status).end(body);
         return;
       }
-
-      // Same for the per-org cap — better to send 429 than open the stream and
-      // immediately close it. The ticket guarantees a verified org id, so the
-      // per-org ceiling is always enforced for the /logs stream.
-      if (this.getOrgClientCount(orgId) >= this.maxClientsPerOrg) {
-        logger.warn(`Per-org SSE client cap reached for ${orgId} (max: ${this.maxClientsPerOrg})`);
-        res.status(429).end('Too many SSE connections for this organization');
-        return;
-      }
-
       writeSseHeaders(res);
       res.flushHeaders();
-
-      // Headers are flushed — we can no longer send a 429. addClient re-checks
-      // the caps (including the process-wide total-clients cap, which the
-      // pre-flight above does not) and can still reject on a race: a concurrent
-      // connection may have filled a cap between the pre-flight check and here.
-      // On rejection, close the now-dangling response instead of leaving an
-      // open socket with no client record (which would leak an fd + never emit
-      // stream data).
-      const added = this.addClient(requestId, res, orgId);
-      if (!added) {
-        logger.warn(`SSE addClient rejected after headers flushed for request ${requestId}; closing dangling response`);
-        try { res.end(); } catch { /* already closed */ }
-      }
     };
   }
 

@@ -26,6 +26,7 @@
 
 import crypto from 'crypto';
 import { createLogger, getParam, sendError, sendSuccess } from '@pipeline-builder/api-core';
+import type { Request } from 'express';
 import { config } from '../config/index.js';
 import { audit } from '../helpers/audit.js';
 import { isBootstrapSuperAdminEmail } from '../helpers/bootstrap-admin.js';
@@ -35,6 +36,7 @@ import { MFA_POLICY_ERROR_MAP } from '../helpers/mfa-policy.js';
 import { createPendingStateStore } from '../helpers/pending-state-store.js';
 import { completeInteractiveSignIn, ssoAuth } from '../helpers/sign-in.js';
 import { assertSsoIdentityTrusted, findSsoCoverageForEmail, getEnforcedIdpProtocol, getEnforcedLoginConfig, mayAutoProvisionMembership } from '../helpers/sso-enforcement.js';
+import { auditJitOutcome } from '../helpers/sso-jit-audit.js';
 import { ssoRefusalReason } from '../helpers/sso-refusal-reason.js';
 import { incCounter } from '../observability/metrics.js';
 import { JIT_NOT_MEMBER, JIT_SEAT_LIMIT } from '../services/idp-mapping-errors.js';
@@ -153,7 +155,7 @@ function jitRefusalReason(err: unknown): string {
  * has to free a seat or raise the limit before that person can sign in — so it
  * leaves an audit row and a metric, not just a 403.
  */
-function refuseJit(req: Parameters<typeof audit>[0], orgId: string, email: string, reason: string): void {
+function refuseJit(req: Request, orgId: string, email: string, reason: string): void {
   audit(req, 'sso.jit.refused', {
     targetType: 'user',
     outcome: 'failure',
@@ -161,6 +163,18 @@ function refuseJit(req: Parameters<typeof audit>[0], orgId: string, email: strin
     details: { reason, email, method: 'sso' },
   });
   incCounter('platform_sso_jit_refused_total', { reason });
+  incCounter('platform_logins_failed_total');
+}
+
+/** Record a refused sign-in: the audit row (with the reason the connection's
+ *  admin needs) and the failed-login counter. */
+function recordRefusal(req: Request, orgId: string, err: unknown): void {
+  audit(req, 'user.login.failed', {
+    targetType: 'user',
+    outcome: 'failure',
+    affectedOrgId: orgId,
+    details: { method: 'sso', orgId, reason: ssoRefusalReason(err instanceof Error ? err.message : undefined) },
+  });
   incCounter('platform_logins_failed_total');
 }
 
@@ -196,13 +210,7 @@ export const handleSsoCallback = withController('SSO callback', async (req, res)
     // that domain — checked before the identity can reach or create any account.
     await assertSsoIdentityTrusted(orgId, identity, { protocol: 'oidc', provider: cfg.provider });
   } catch (err) {
-    audit(req, 'user.login.failed', {
-      targetType: 'user',
-      outcome: 'failure',
-      affectedOrgId: orgId,
-      details: { method: 'sso', orgId },
-    });
-    incCounter('platform_logins_failed_total');
+    recordRefusal(req, orgId, err);
     throw err;
   }
 
@@ -238,6 +246,11 @@ export const handleSsoCallback = withController('SSO callback', async (req, res)
       issuer: identity.issuer,
       assertTrusted: (email) => assertSsoIdentityTrusted(orgId, { issuer: identity.issuer, email }, { protocol: 'oidc', provider }),
     },
+  }).catch((err) => {
+    // Refused on the ACCOUNT side: a platform admin, an unverified or
+    // out-of-domain account at that address.
+    recordRefusal(req, orgId, err);
+    throw err;
   });
 
   // JIT membership + group→Role sync, BEFORE the session is minted: the token
@@ -251,22 +264,7 @@ export const handleSsoCallback = withController('SSO callback', async (req, res)
     refuseJit(req, orgId, identity.email, jitRefusalReason(err));
     throw err;
   }
-  if (jit.membershipCreated) {
-    audit(req, 'sso.jit.provision', {
-      targetType: 'user',
-      targetId: user._id.toString(),
-      affectedOrgId: orgId,
-      details: { provider, matchedGroups: jit.matchedGroups, roles: jit.rolesAdded },
-    });
-  }
-  if (!jit.membershipCreated && (jit.rolesAdded.length > 0 || jit.rolesRemoved.length > 0)) {
-    audit(req, 'sso.jit.role.change', {
-      targetType: 'user',
-      targetId: user._id.toString(),
-      affectedOrgId: orgId,
-      details: { provider, matchedGroups: jit.matchedGroups, added: jit.rolesAdded, removed: jit.rolesRemoved },
-    });
-  }
+  auditJitOutcome(req, orgId, user._id.toString(), { provider }, jit);
 
   // Prefer the SSO org as the active org; issueTokens' resolveMembership falls
   // back to the user's own membership when they aren't (yet) a member of it.

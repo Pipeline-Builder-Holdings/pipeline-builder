@@ -25,6 +25,7 @@ import type { SecurityReportFormat } from '@pipeline-builder/pipeline-core';
 import { withTenantTx } from '@pipeline-builder/pipeline-data';
 import { sql } from 'drizzle-orm';
 import type { ArtifactFinding, SeverityCounts } from '../helpers/security-report.js';
+import { rowsOf } from '../helpers/system-sql.js';
 
 /** One stored report (the latest for its slot). */
 export interface StoredSecurityReport {
@@ -102,9 +103,6 @@ const SUMMARY_COLUMNS = sql.raw(`id, org_id, pipeline_id, tool, format, stage, e
   critical_count, high_count, medium_count, low_count, kev_count, critical_fixable, high_fixable,
   truncated, submitted_by, created_at`);
 
-const rowsOf = (result: unknown): Array<Record<string, unknown>> =>
-  (Array.isArray(result) ? result : ((result as { rows?: unknown[] })?.rows ?? [])) as Array<Record<string, unknown>>;
-
 export const drizzleSecurityReportStore: SecurityReportStore = {
   async put(input) {
     const c = input.counts;
@@ -126,7 +124,7 @@ export const drizzleSecurityReportStore: SecurityReportStore = {
         submitted_by = EXCLUDED.submitted_by, created_at = EXCLUDED.created_at
       RETURNING *
     `));
-    return toStored(rowsOf(result)[0]!);
+    return toStored(rowsOf<Record<string, unknown>>(result)[0]!);
   },
 
   async latest(orgId, pipelineIds) {
@@ -136,7 +134,7 @@ export const drizzleSecurityReportStore: SecurityReportStore = {
       WHERE org_id = ${orgId} AND pipeline_id IN (${sql.join(pipelineIds.map((id) => sql`${id}`), sql`, `)})
       ORDER BY created_at DESC
     `));
-    return rowsOf(result).map(toStored);
+    return rowsOf<Record<string, unknown>>(result).map(toStored);
   },
 
   async latestSummaries(orgId, pipelineIds) {
@@ -146,7 +144,7 @@ export const drizzleSecurityReportStore: SecurityReportStore = {
       WHERE org_id = ${orgId} AND pipeline_id IN (${sql.join(pipelineIds.map((id) => sql`${id}`), sql`, `)})
       ORDER BY created_at DESC
     `));
-    return rowsOf(result).map(toSummary);
+    return rowsOf<Record<string, unknown>>(result).map(toSummary);
   },
 
   async remove(orgId, pipelineId, tool, stage) {
@@ -155,7 +153,7 @@ export const drizzleSecurityReportStore: SecurityReportStore = {
       WHERE org_id = ${orgId} AND pipeline_id = ${pipelineId} AND tool = ${tool} AND stage = ${stage}
       RETURNING ${SUMMARY_COLUMNS}
     `));
-    const row = rowsOf(result)[0];
+    const row = rowsOf<Record<string, unknown>>(result)[0];
     return row ? toSummary(row) : null;
   },
 };
@@ -170,35 +168,6 @@ export function securityReportStore(): SecurityReportStore {
 /** Test hook: replace the store (null restores the database one). */
 export function setSecurityReportStoreForTests(s: SecurityReportStore | null): void {
   store = s ?? drizzleSecurityReportStore;
-}
-
-/** An in-memory store, for tests. */
-export function memorySecurityReportStore(): SecurityReportStore & { rows: StoredSecurityReport[] } {
-  const rows: StoredSecurityReport[] = [];
-  return {
-    rows,
-    async put(input) {
-      const i = rows.findIndex((r) => r.pipelineId === input.pipelineId && r.tool === input.tool && r.stage === input.stage);
-      const row: StoredSecurityReport = { ...input, id: i >= 0 ? rows[i]!.id : randomUUID(), createdAt: new Date() };
-      if (i >= 0) rows.splice(i, 1);
-      rows.unshift(row);
-      return row;
-    },
-    async latest(orgId, pipelineIds) {
-      return rows.filter((r) => r.orgId === orgId && pipelineIds.includes(r.pipelineId));
-    },
-    async latestSummaries(orgId, pipelineIds) {
-      return rows
-        .filter((r) => r.orgId === orgId && pipelineIds.includes(r.pipelineId))
-        .map(({ findings: _findings, ...summary }) => summary);
-    },
-    async remove(orgId, pipelineId, tool, stage) {
-      const i = rows.findIndex((r) => r.orgId === orgId && r.pipelineId === pipelineId && r.tool === tool && r.stage === stage);
-      if (i < 0) return null;
-      const [{ findings: _findings, ...summary }] = rows.splice(i, 1) as [StoredSecurityReport];
-      return summary;
-    },
-  };
 }
 
 /** Roll-up of a pipeline's latest reports: summed counts, and the reports' freshest time. */

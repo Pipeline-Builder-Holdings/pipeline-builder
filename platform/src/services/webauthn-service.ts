@@ -33,6 +33,7 @@
  * `webauthn-errors.ts`, which `controllers/webauthn.ts` maps to HTTP.
  */
 
+import { isDuplicateKeyError } from '@pipeline-builder/api-core';
 import crypto from 'crypto';
 import {
   generateAuthenticationOptions,
@@ -64,7 +65,6 @@ import { aaguidPermitted, resolveEffectiveAuthenticatorPolicy } from '../helpers
 import { createPendingStateStore } from '../helpers/pending-state-store.js';
 import { removeUnlessLastSignInMethod } from '../helpers/sign-in-methods.js';
 import { User, WebAuthnCredential } from '../models/index.js';
-import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 
 const rp = config.auth.webauthn;
 

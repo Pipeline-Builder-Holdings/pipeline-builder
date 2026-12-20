@@ -30,6 +30,7 @@ import { createLogger, emitCounter, ErrorCode, errorMessage, type QuotaUsageAttr
 import type { QuotaService } from './quota-service.js';
 import { aiCallsByPrincipalSince, aiTokensSince } from './usage-ledger.js';
 import { tunables } from '../config/tunables.js';
+import { evictOldestAtCap } from '../helpers/evict-oldest.js';
 import { resolveRootOrgId } from '../helpers/org-hierarchy.js';
 import { periodDaysFor } from '../helpers/quota-helpers.js';
 import { QuotaNoticeSettings } from '../models/quota-notice.js';
@@ -56,10 +57,7 @@ async function aiControlsFor(rootOrgId: string): Promise<AiControls> {
   };
   // Bounded like every other per-pod memo: one entry per account that ever
   // reserved an aiCall would otherwise grow without limit on a long-lived pod.
-  if (cache.size >= tunables.cacheMaxEntries) {
-    const oldest = cache.keys().next();
-    if (!oldest.done) cache.delete(oldest.value);
-  }
+  evictOldestAtCap(cache);
   cache.set(rootOrgId, { at: Date.now(), controls });
   return controls;
 }

@@ -4,7 +4,7 @@
 import {
   isoOrNull, sendPermissionDenied,
   ErrorCode, audited, errorMessage, getParam, isSystemAdmin, isSystemOrgRequest, parsePage, parseQueryInt, refuseWeakSession, requireStepUp, requireSystemOrgPermission, sendError, sendPaginatedNested, sendSuccess, actorId, tagRouteGate, userHasPermission,
-  recordAudit, recordAuthzDenial, PLUGIN_REMEDIATION_JOB_NAME, SYSTEM_ORG_ID, VALID_TIERS,
+  recordAudit, recordAuthzDenial, SYSTEM_ORG_ID, VALID_TIERS,
 } from '@pipeline-builder/api-core';
 import type { BuildTriageCategory, PlanTier, QuotaService } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
@@ -17,7 +17,7 @@ import { buildCancelRequested, requestBuildCancel } from '../queue/build-cancel.
 import { releasePluginQuota } from '../queue/build-quota.js';
 import { cleanupBuildArtifacts } from '../queue/build-workspace.js';
 import { findFailedJobs, getAllTierQueues, getConnectionForTier, getDeadLetterQueue } from '../queue/connections.js';
-import { LIVE_JOB_STATES, QUEUED_JOB_STATES, RUNNING_JOB_STATES } from '../queue/job-states.js';
+import { DLQ_JOB_STATES, GAUGE_JOB_STATES, isRemediationJob, LIVE_JOB_STATES, QUEUED_JOB_STATES, RUNNING_JOB_STATES } from '../queue/job-states.js';
 import { purgeDlq } from '../queue/plugin-build-dlq.js';
 import { dismissFailedJob, replayDlqJob, retryFailedJob, type Retrier } from '../queue/requeue.js';
 import { maxBuildsPerOrg, orgSlotSnapshot } from '../queue/slot-manager.js';
@@ -248,8 +248,36 @@ async function readSources(
   return lists.flat();
 }
 
-/** The DLQ's state sets, each its own BullMQ set and so its own scan source. */
-const DLQ_STATES = ['waiting', 'delayed', 'active', 'completed', 'failed'] as const;
+/** Every tier queue's failed set, one source each. */
+const failedSources = (): JobRangeReader[] =>
+  getAllTierQueues().map(({ queue }) => (start, end) => queue.getJobs(['failed'], start, end));
+
+/**
+ * The DLQ as sources: an operator reads every state set in one call, a tenant's
+ * scan reads each set on its own ({@link readSources}).
+ */
+function dlqSources(everyOrg: boolean): JobRangeReader[] {
+  const dlq = getDeadLetterQueue();
+  return everyOrg
+    ? [(start, end) => dlq.getJobs([...DLQ_JOB_STATES], start, end)]
+    : DLQ_JOB_STATES.map((state) => (start, end) => dlq.getJobs([state], start, end));
+}
+
+/** The plugin and version a job builds (null for a job without a plugin record). */
+const builtPlugin = (job: Job<PluginBuildJobData>): { pluginName: string | null; version: string | null } => ({
+  pluginName: job.data?.pluginRecord?.name ?? null,
+  version: job.data?.pluginRecord?.version ?? null,
+});
+
+/** `affectedOrgId` of an audit about `job`: its owning org, which differs from the caller's for an operator. */
+const affectedOrgOf = (job: Job<PluginBuildJobData>): { affectedOrgId?: string } => {
+  const org = jobOrgId(job.data);
+  return org ? { affectedOrgId: org } : {};
+};
+
+/** `counts` narrowed to `states`, absent ones as 0. */
+const countsOf = <S extends string>(counts: Record<string, number | undefined>, states: readonly S[]): Record<S, number> =>
+  Object.fromEntries(states.map((s) => [s, counts[s] ?? 0])) as Record<S, number>;
 
 /** Newest-first order over a merged multi-queue read (finished, else enqueued). */
 const newestFirst = (a: Job, b: Job): number =>
@@ -375,7 +403,7 @@ async function resolveFailedJob(
 
 /** A build job (not a remediation, which owns no slot and is not the org's to cancel). */
 const isBuildJob = (job: Job<PluginBuildJobData>): boolean =>
-  job.name !== PLUGIN_REMEDIATION_JOB_NAME && Boolean(job.data?.pluginRecord);
+  !isRemediationJob(job) && Boolean(job.data?.pluginRecord);
 
 const isQueuedState = (state: string): boolean => (QUEUED_JOB_STATES as readonly string[]).includes(state);
 const isRunningState = (state: string): boolean => (RUNNING_JOB_STATES as readonly string[]).includes(state);
@@ -436,32 +464,12 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
       orgSlotSnapshot().catch(() => []),
     ]);
 
-    const sum = (key: 'waiting' | 'prioritized' | 'active' | 'completed' | 'failed' | 'delayed') =>
-      tierCounts.reduce((acc, { counts }) => acc + (counts[key] ?? 0), 0);
+    const total = (state: string) => tierCounts.reduce((acc, { counts }) => acc + (counts[state] ?? 0), 0);
 
     return sendSuccess(res, 200, {
-      waiting: sum('waiting'),
-      // Jobs added with a priority (every remediation) wait here, not in `waiting`.
-      prioritized: sum('prioritized'),
-      active: sum('active'),
-      completed: sum('completed'),
-      failed: sum('failed'),
-      delayed: sum('delayed'),
-      tiers: Object.fromEntries(tierCounts.map(({ tier, counts }) => [tier, {
-        waiting: counts.waiting ?? 0,
-        prioritized: counts.prioritized ?? 0,
-        active: counts.active ?? 0,
-        completed: counts.completed ?? 0,
-        failed: counts.failed ?? 0,
-        delayed: counts.delayed ?? 0,
-      }])),
-      dlq: {
-        waiting: dlqCounts.waiting ?? 0,
-        active: dlqCounts.active ?? 0,
-        completed: dlqCounts.completed ?? 0,
-        failed: dlqCounts.failed ?? 0,
-        delayed: dlqCounts.delayed ?? 0,
-      },
+      ...Object.fromEntries(GAUGE_JOB_STATES.map((state) => [state, total(state)])),
+      tiers: Object.fromEntries(tierCounts.map(({ tier, counts }) => [tier, countsOf(counts, GAUGE_JOB_STATES)])),
+      dlq: countsOf(dlqCounts, DLQ_JOB_STATES),
       /**
        * The per-org build SLOTS, as the semaphore actually holds them.
        *
@@ -506,10 +514,7 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
     const everyOrg = seesEveryOrg(req);
     const want = paging.offset + paging.limit + 1;
     const [failed, counts] = await Promise.all([
-      readSources(
-        tiers.map(({ queue }) => (start: number, end: number) => queue.getJobs(['failed'], start, end)),
-        want, everyOrg, orgId,
-      ),
+      readSources(failedSources(), want, everyOrg, orgId),
       everyOrg ? Promise.all(tiers.map(({ queue }) => queue.getJobCounts('failed'))) : Promise.resolve(null),
     ]);
 
@@ -527,8 +532,7 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
       // retry of an id several tiers share must name this (`?tier=`).
       tier: tierByQueue.get(job.queueName) ?? null,
       name: job.name,
-      pluginName: job.data?.pluginRecord?.name ?? null,
-      version: job.data?.pluginRecord?.version ?? null,
+      ...builtPlugin(job),
       error: job.failedReason ?? null,
       attemptsMade: job.attemptsMade,
       maxAttempts: job.opts?.attempts ?? null,
@@ -577,13 +581,12 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
       action: 'plugin.build.retry',
       actorId: actorId({ userId }),
       orgId,
-      ...(jobOrgId(failedJob.data) ? { affectedOrgId: jobOrgId(failedJob.data) } : {}),
+      ...affectedOrgOf(failedJob),
       targetType: 'plugin',
       details: {
         failedJobId: jobId,
         newJobId,
-        pluginName: failedJob.data?.pluginRecord?.name ?? null,
-        version: failedJob.data?.pluginRecord?.version ?? null,
+        ...builtPlugin(failedJob),
       },
     });
 
@@ -617,13 +620,12 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
       action: 'plugin.build.dismiss',
       actorId: actorId({ userId }),
       orgId,
-      ...(jobOrgId(failedJob.data) ? { affectedOrgId: jobOrgId(failedJob.data) } : {}),
+      ...affectedOrgOf(failedJob),
       targetType: 'plugin',
       details: {
         failedJobId: jobId,
         tier,
-        pluginName: failedJob.data?.pluginRecord?.name ?? null,
-        version: failedJob.data?.pluginRecord?.version ?? null,
+        ...builtPlugin(failedJob),
         contextReleased: result.contextReleased,
         retryingViaDlq: result.retryingViaDlq,
       },
@@ -659,8 +661,7 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
       tier,
       state,
       ...(everyOrg ? { orgId: jobOrgId(job.data) ?? null } : {}),
-      pluginName: job.data?.pluginRecord?.name ?? null,
-      version: job.data?.pluginRecord?.version ?? null,
+      ...builtPlugin(job),
       requestId: job.data?.requestId ?? null,
       buildClass: job.data?.buildClass ?? 'standard',
       buildSize: job.data?.buildSize ?? '1x',
@@ -722,7 +723,7 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
       action: 'plugin.build.cancel',
       actorId: actorId({ userId }),
       orgId,
-      ...(jobOrgId(job.data) ? { affectedOrgId: jobOrgId(job.data) } : {}),
+      ...affectedOrgOf(job),
       targetType: 'plugin',
       targetId: job.data?.pluginRecord?.name,
       details: {
@@ -730,8 +731,7 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
         tier,
         state,
         outcome,
-        pluginName: job.data?.pluginRecord?.name ?? null,
-        version: job.data?.pluginRecord?.version ?? null,
+        ...builtPlugin(job),
         requestId: job.data?.requestId ?? null,
       },
     });
@@ -751,23 +751,19 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
     const dlq = getDeadLetterQueue();
     const everyOrg = seesEveryOrg(req);
     const want = paging.offset + paging.limit + 1;
-    const sources: JobRangeReader[] = everyOrg
-      ? [(start, end) => dlq.getJobs([...DLQ_STATES], start, end)]
-      : DLQ_STATES.map((state) => (start: number, end: number) => dlq.getJobs([state], start, end));
     const [dlqJobs, counts] = await Promise.all([
-      readSources(sources, want, everyOrg, orgId),
-      everyOrg ? dlq.getJobCounts(...DLQ_STATES) : Promise.resolve(null),
+      readSources(dlqSources(everyOrg), want, everyOrg, orgId),
+      everyOrg ? dlq.getJobCounts(...DLQ_JOB_STATES) : Promise.resolve(null),
     ]);
 
     const visible = dlqJobs.sort(newestFirst);
-    const total = counts ? DLQ_STATES.reduce((acc, st) => acc + (counts[st] ?? 0), 0) : undefined;
+    const total = counts ? DLQ_JOB_STATES.reduce((acc, st) => acc + (counts[st] ?? 0), 0) : undefined;
     const { page, paging: pageInfo } = pageOf(visible, paging, total);
 
     const jobs = page.map((job) => ({
       id: job.id,
       name: job.name,
-      pluginName: job.data?.pluginRecord?.name ?? null,
-      version: job.data?.pluginRecord?.version ?? null,
+      ...builtPlugin(job),
       failureCategory: job.data?.failureCategory ?? null,
       lastError: job.data?.lastError ?? job.failedReason ?? null,
       attemptsMade: job.attemptsMade,
@@ -789,6 +785,8 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
   // table sees both.
   router.delete('/dlq', ...requireSystemOrgPermission('plugin_queue:manage'), requireStepUp as RequestHandler, audited('plugin.dlq.purge'), withRoute(async ({ res, userId }) => {
     const purged = await purgeDlq(quotaService);
+    // The purged builds are no longer failures (as for a retry).
+    triageCache.clear();
 
     // Best-effort attributed audit — the purge discards ALL dead-lettered build
     // jobs cross-org, so this is a system-org destructive op: `orgId` is the
@@ -847,13 +845,12 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
       action: 'plugin.dlq.replay',
       actorId: actorId({ userId }),
       orgId,
-      ...(jobOrgId(dlqJob.data) ? { affectedOrgId: jobOrgId(dlqJob.data) } : {}),
+      ...affectedOrgOf(dlqJob),
       targetType: 'plugin',
       details: {
         dlqJobId: jobId,
         newJobId,
-        pluginName: dlqJob.data?.pluginRecord?.name ?? null,
-        version: dlqJob.data?.pluginRecord?.version ?? null,
+        ...builtPlugin(dlqJob),
       },
     });
 
@@ -891,17 +888,9 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
 
     // failed jobs sit in the per-tier queue that ran them; union. Tenant
     // isolation is applied by readSources, before the per-source limit.
-    const dlq = getDeadLetterQueue();
-    const tierQueueHandles = getAllTierQueues();
-    const dlqSources: JobRangeReader[] = everyOrg
-      ? [(start, end) => dlq.getJobs([...DLQ_STATES], start, end)]
-      : DLQ_STATES.map((state) => (start: number, end: number) => dlq.getJobs([state], start, end));
     const [failed, dlqJobs] = await Promise.all([
-      readSources(
-        tierQueueHandles.map(({ queue }) => (start: number, end: number) => queue.getJobs(['failed'], start, end)),
-        TRIAGE_SOURCE_ROWS, everyOrg, orgId,
-      ),
-      readSources(dlqSources, TRIAGE_SOURCE_ROWS, everyOrg, orgId),
+      readSources(failedSources(), TRIAGE_SOURCE_ROWS, everyOrg, orgId),
+      readSources(dlqSources(everyOrg), TRIAGE_SOURCE_ROWS, everyOrg, orgId),
     ]);
 
     interface Bucket {
@@ -926,13 +915,12 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
       // class (retryable / permanent), not a triage bucket.
       const bucket = bucketFor(classifyTriage(err));
       bucket.count++;
-      const pluginName = job.data?.pluginRecord?.name ?? null;
-      if (pluginName) bucket.pluginNames.add(pluginName);
+      const built = builtPlugin(job);
+      if (built.pluginName) bucket.pluginNames.add(built.pluginName);
       if (bucket.samples.length < sampleLimit) {
         bucket.samples.push({
           id: job.id,
-          pluginName,
-          version: job.data?.pluginRecord?.version ?? null,
+          ...built,
           error: err,
           failedAt: isoOrNull(job.finishedOn),
           source,

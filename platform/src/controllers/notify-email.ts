@@ -75,8 +75,52 @@ async function emailsOf(userIds: readonly string[]): Promise<string[]> {
   return [...new Set(users.map((u) => u.email).filter((e): e is string => typeof e === 'string' && e.length > 0))];
 }
 
-/** The only service allowed to send quota threshold notices. */
-const QUOTA_NOTICE_CALLER = 'quota';
+/**
+ * The ONE service each single-caller leg accepts, and what anyone else is told.
+ * Keyed by leg, not by caller: `reporting` and `ops-center` each use several.
+ */
+const LEG_CALLERS = {
+  report: { caller: 'reporting', refusal: 'Only the reporting service may send report email' },
+  quota: { caller: 'quota', refusal: 'Only the quota service may send quota notices' },
+  offer: { caller: 'billing', refusal: 'Only the billing service may send offer notices' },
+  alert: { caller: 'ops-center', refusal: 'Only the ops-center service may send alert email' },
+  alertVerify: { caller: 'ops-center', refusal: 'Only the ops-center service may send alert verification email' },
+  ecosystem: { caller: 'plugin', refusal: 'Only the plugin service may send ecosystem notices' },
+} as const satisfies Record<Exclude<NotifyEmailLeg, 'tenant'>, { caller: string; refusal: string }>;
+
+/** Whether the calling service owns `leg`; false once the 403 is sent and the denial recorded. */
+function fromLegCaller(req: Request, res: Response, leg: keyof typeof LEG_CALLERS): boolean {
+  const { caller, refusal } = LEG_CALLERS[leg];
+  if (serviceNameOf(req.user) === caller) return true;
+  recordAuthzDenial(req, `internal-service (${caller})`);
+  sendError(res, 403, refusal);
+  return false;
+}
+
+/** Who can act on what an org spends: its active admins/owners (they can cut
+ *  usage) plus its billing contacts — active members whose Roles grant
+ *  `billing:manage`, who may be neither admin nor owner. */
+async function spendingContactEmails(orgId: string): Promise<string[]> {
+  const [admins, billingContacts] = await Promise.all([
+    UserOrganization.find({ organizationId: toOrgId(orgId), isActive: true, role: { $in: [...ADMIN_ORG_ROLES] } })
+      .select('userId').lean(),
+    holdersOfPermission(orgId, 'billing:manage'),
+  ]);
+  return emailsOf([...admins.map((m) => String(m.userId)), ...billingContacts]);
+}
+
+/**
+ * RFC 8058 one-click unsubscribe, for mail the recipient can switch off. Bulk
+ * senders' rules (Gmail, Yahoo) require it on promotional mail, and a message
+ * people cannot get rid of is one they junk — which hurts every transactional
+ * mail from the same sender. The `-Post` header makes the client POST, so a
+ * link-prefetching scanner cannot unsubscribe anyone.
+ */
+function oneClickUnsubscribe(url: string | undefined): { headers?: Record<string, string> } {
+  return url
+    ? { headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } }
+    : {};
+}
 
 /**
  * Mail a quota threshold notice to the people who can act on it: the org's active
@@ -93,21 +137,13 @@ const QUOTA_NOTICE_CALLER = 'quota';
  * notifying, so a token for org A cannot mail org B's admins whatever the body says.
  */
 async function notifyQuota(req: Request, res: Response): Promise<void> {
-  if (serviceNameOf(req.user) !== QUOTA_NOTICE_CALLER) {
-    recordAuthzDenial(req, `internal-service (${QUOTA_NOTICE_CALLER})`);
-    return sendError(res, 403, 'Only the quota service may send quota notices');
-  }
+  if (!fromLegCaller(req, res, 'quota')) return;
   const body = validateBody(notifyQuotaEmailSchema, req.body, res);
   if (!body) return;
   if (resolveServiceTenant(req, res, body.orgId) === null) return;
 
   try {
-    const [admins, billingContacts] = await Promise.all([
-      UserOrganization.find({ organizationId: toOrgId(body.orgId), isActive: true, role: { $in: [...ADMIN_ORG_ROLES] } })
-        .select('userId').lean(),
-      holdersOfPermission(body.orgId, 'billing:manage'),
-    ]);
-    const emails = await emailsOf([...admins.map((m) => String(m.userId)), ...billingContacts]);
+    const emails = await spendingContactEmails(body.orgId);
     if (emails.length === 0) {
       // Not an error: report it so the quota service logs a zero-recipient notice
       // rather than retrying one nobody can receive.
@@ -120,9 +156,6 @@ async function notifyQuota(req: Request, res: Response): Promise<void> {
     return sendError(res, 500, 'Failed to send quota notice');
   }
 }
-
-/** The only service allowed to send expansion-offer notices. */
-const OFFER_NOTICE_CALLER = 'billing';
 
 /**
  * Mail an EXPANSION OFFER to the people who can act on it.
@@ -146,21 +179,13 @@ const OFFER_NOTICE_CALLER = 'billing';
  * evaluation against a different read is how the two start disagreeing.
  */
 async function notifyOffer(req: Request, res: Response): Promise<void> {
-  if (serviceNameOf(req.user) !== OFFER_NOTICE_CALLER) {
-    recordAuthzDenial(req, `internal-service (${OFFER_NOTICE_CALLER})`);
-    return sendError(res, 403, 'Only the billing service may send offer notices');
-  }
+  if (!fromLegCaller(req, res, 'offer')) return;
   const body = validateBody(notifyOfferEmailSchema, req.body, res);
   if (!body) return;
   if (resolveServiceTenant(req, res, body.orgId) === null) return;
 
   try {
-    const [admins, billingContacts] = await Promise.all([
-      UserOrganization.find({ organizationId: toOrgId(body.orgId), isActive: true, role: { $in: [...ADMIN_ORG_ROLES] } })
-        .select('userId').lean(),
-      holdersOfPermission(body.orgId, 'billing:manage'),
-    ]);
-    const emails = await emailsOf([...admins.map((m) => String(m.userId)), ...billingContacts]);
+    const emails = await spendingContactEmails(body.orgId);
     // Not an error, same as the quota leg: report it so the caller can log a
     // zero-recipient offer rather than retrying one nobody can receive.
     if (emails.length === 0) return sendSuccess(res, 200, { ok: true, recipientCount: 0 });
@@ -169,19 +194,7 @@ async function notifyOffer(req: Request, res: Response): Promise<void> {
       to: emails,
       subject: body.subject,
       text: body.text,
-      ...(body.unsubscribeUrl
-        // RFC 8058 one-click unsubscribe: bulk-sender rules (Gmail, Yahoo)
-        // require it on promotional mail, and an offer IS promotional. Without
-        // it the offer is junked, which also hurts every transactional mail
-        // from the same sender. The `-Post` header makes the client POST, so a
-        // link-prefetching scanner cannot unsubscribe anyone.
-        ? {
-          headers: {
-            'List-Unsubscribe': `<${body.unsubscribeUrl}>`,
-            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-          },
-        }
-        : {}),
+      ...oneClickUnsubscribe(body.unsubscribeUrl),
     });
     return sendSuccess(res, 200, { ok, recipientCount: emails.length });
   } catch (err) {
@@ -189,14 +202,6 @@ async function notifyOffer(req: Request, res: Response): Promise<void> {
     return sendError(res, 500, 'Failed to send offer notice');
   }
 }
-
-/** The only service allowed to send ecosystem notices through the relay. */
-const ECOSYSTEM_NOTICE_CALLER = 'plugin';
-
-/** The only service allowed to mail a report to externally-verified addresses. */
-const REPORT_EMAIL_CALLER = 'reporting';
-/** The only caller of the alert leg. */
-const ALERT_EMAIL_CALLER = 'ops-center';
 
 /**
  * Mail a stakeholder report to addresses the reporting service verified.
@@ -215,10 +220,7 @@ const ALERT_EMAIL_CALLER = 'ops-center';
  * `REPORT_EMAIL_MAX_RECIPIENTS` per send.
  */
 async function notifyReport(req: Request, res: Response): Promise<void> {
-  if (serviceNameOf(req.user) !== REPORT_EMAIL_CALLER) {
-    recordAuthzDenial(req, `internal-service (${REPORT_EMAIL_CALLER})`);
-    return sendError(res, 403, 'Only the reporting service may send report email');
-  }
+  if (!fromLegCaller(req, res, 'report')) return;
   const body = validateBody(notifyReportEmailSchema, req.body, res);
   if (!body) return;
   // Tenant-bound exactly like the leg above: a reporting token scoped to org A cannot
@@ -236,19 +238,7 @@ async function notifyReport(req: Request, res: Response): Promise<void> {
         subject: body.subject,
         text: body.text,
         ...(body.html ? { html: body.html } : {}),
-        ...(recipient.unsubscribeUrl
-          // RFC 8058: the mail client's own unsubscribe button. A report a manager cannot
-          // get rid of from their inbox is one they will filter instead, and a filtered
-          // report is worse than an unsubscribed one — nobody learns. The `-Post` header
-          // is what makes the client POST rather than follow a link, which is also what
-          // keeps a mail-security scanner from unsubscribing people by prefetching.
-          ? {
-            headers: {
-              'List-Unsubscribe': `<${recipient.unsubscribeUrl}>`,
-              'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-            },
-          }
-          : {}),
+        ...oneClickUnsubscribe(recipient.unsubscribeUrl),
       });
       (ok ? sent : failed).push(recipient.email);
     } catch (err) {
@@ -269,10 +259,7 @@ async function notifyReport(req: Request, res: Response): Promise<void> {
  * not a delivery.
  */
 async function notifyAlert(req: Request, res: Response): Promise<void> {
-  if (serviceNameOf(req.user) !== ALERT_EMAIL_CALLER) {
-    recordAuthzDenial(req, `internal-service (${ALERT_EMAIL_CALLER})`);
-    return sendError(res, 403, 'Only the ops-center service may send alert email');
-  }
+  if (!fromLegCaller(req, res, 'alert')) return;
   const body = validateBody(notifyAlertEmailSchema, req.body, res);
   if (!body) return;
   if (resolveServiceTenant(req, res, body.orgId) === null) return;
@@ -300,10 +287,7 @@ async function notifyAlert(req: Request, res: Response): Promise<void> {
  * and sends nothing, and ops-center marks the destination verified at once.
  */
 async function notifyAlertVerify(req: Request, res: Response): Promise<void> {
-  if (serviceNameOf(req.user) !== ALERT_EMAIL_CALLER) {
-    recordAuthzDenial(req, `internal-service (${ALERT_EMAIL_CALLER})`);
-    return sendError(res, 403, 'Only the ops-center service may send alert verification email');
-  }
+  if (!fromLegCaller(req, res, 'alertVerify')) return;
   const body = validateBody(notifyAlertVerifyEmailSchema, req.body, res);
   if (!body) return;
   if (resolveServiceTenant(req, res, body.orgId) === null) return;
@@ -340,10 +324,7 @@ async function notifyAlertVerify(req: Request, res: Response): Promise<void> {
 }
 
 async function notifyEcosystem(req: Request, res: Response): Promise<void> {
-  if (serviceNameOf(req.user) !== ECOSYSTEM_NOTICE_CALLER) {
-    recordAuthzDenial(req, `internal-service (${ECOSYSTEM_NOTICE_CALLER})`);
-    return sendError(res, 403, 'Only the plugin service may send ecosystem notices');
-  }
+  if (!fromLegCaller(req, res, 'ecosystem')) return;
   const parsed = parseEcosystemNotifyRequest(req.body);
   if (typeof parsed === 'string') return sendError(res, 400, parsed);
   try {
@@ -374,9 +355,9 @@ export async function notifyEmail(req: Request, res: Response): Promise<void> {
  * escalation the per-service legs exist to prevent.
  */
 const OWN_LEG_REQUIRED: Readonly<Record<string, string>> = {
-  [ECOSYSTEM_NOTICE_CALLER]: 'recipients is required for an ecosystem notice',
-  [QUOTA_NOTICE_CALLER]: 'quotaNotice is required for a quota notice',
-  [OFFER_NOTICE_CALLER]: 'offerNotice is required for an offer notice',
+  [LEG_CALLERS.ecosystem.caller]: 'recipients is required for an ecosystem notice',
+  [LEG_CALLERS.quota.caller]: 'quotaNotice is required for a quota notice',
+  [LEG_CALLERS.offer.caller]: 'offerNotice is required for an offer notice',
 };
 
 /** The tenant-email leg: compliance's, reporting's and ops-center's. */

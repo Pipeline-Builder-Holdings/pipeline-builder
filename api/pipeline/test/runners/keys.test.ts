@@ -11,7 +11,6 @@
  */
 
 import { describe, expect, it } from '@jest/globals';
-import { verifyEdDsaJws } from '../../src/runners/jws.js';
 import {
   advanceKeyTransitions,
   cancelOrgKeyRotation,
@@ -30,6 +29,7 @@ import {
 } from '../../src/runners/keys.js';
 import { keyedDeps, type KeyedDeps } from '../helpers/key-fakes.js';
 import { GRANDPARENT, ORG, PARENT, runnerRow } from '../helpers/runner-fakes.js';
+import { verifyEdDsaJws } from '../helpers/verify-jws.js';
 
 const ROOT = PARENT;
 const TEAM = ORG;
@@ -316,6 +316,22 @@ describe('inheritance', () => {
     expect(states(d, TEAM)).toEqual(['retired:mode_switch']);
     expect(await kids(d, r.id)).toEqual([parent.kid]);
     expect(d.keyStore.settingsRows.get(TEAM)).toMatchObject({ mode: 'inherit', transitionKind: null });
+  });
+
+  it('a moved team\'s cached signer follows the timed switch to its new root: it never outlives the published previous keys', async () => {
+    const d = keyedDeps();
+    d.parents.set(TEAM, ROOT);
+    const before = await generateOrgKey(d, ROOT, user);
+    const after = await generateOrgKey(d, ROOT2, user);
+    runner(d, TEAM);
+    await advanceKeyTransitions(d);
+    d.parents.set(TEAM, ROOT2);
+    await advanceKeyTransitions(d, at(d, 1));
+    d.keyCaches.signers.clear();
+    expect((await d.signerFor(TEAM)).kid).toBe(before.kid);
+    // Nothing is written at the switch, so no version moves: the cache has to know the time.
+    at(d, 11);
+    expect((await d.signerFor(TEAM)).kid).toBe(after.kid);
   });
 
   it('a failed ancestry lookup never makes a team look like a root org (no own key, no ancestry transition, no signer)', async () => {

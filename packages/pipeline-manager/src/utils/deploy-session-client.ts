@@ -28,6 +28,7 @@ import {
 import axios from 'axios';
 import type { PlatformReadClient } from './api-client.js';
 import { httpTimeoutMs, type Config } from './config-loader.js';
+import { unwrapData } from './response-utils.js';
 import { platformHttpsAgent } from './tls.js';
 
 /** The HTTP the session speaks (paths relative to the platform base URL). Throws with `response.{status,data}` on a non-2xx. */
@@ -83,10 +84,6 @@ export function isDeploySessionEnded(err: unknown): boolean {
   return false;
 }
 
-const unwrap = (res: unknown): unknown => {
-  const r = res as { data?: unknown } | null;
-  return r && typeof r === 'object' && 'data' in r && r.data && typeof r.data === 'object' ? r.data : res;
-};
 const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 
 /** Exchange the grant for a session. The grant rides in the body only. */
@@ -103,7 +100,7 @@ export async function exchangeDeployGrant(opts: { requestId: string; grant: stri
     }
     throw err;
   }
-  const s = unwrap(res) as Partial<DeploySessionDto> | null;
+  const s = unwrapData<Partial<DeploySessionDto> | null>(res);
   if (!s || typeof s !== 'object' || typeof s.sessionToken !== 'string' || !DEPLOY_SESSION_PATTERN.test(s.sessionToken)
     || s.requestId !== opts.requestId || !str(s.pipelineId) || !str(s.region) || !str(s.pipelineName) || !str(s.stackName)
     || !str(s.toolchainRelease) || typeof s.protocol !== 'number' || !str(s.expiresAt)) {

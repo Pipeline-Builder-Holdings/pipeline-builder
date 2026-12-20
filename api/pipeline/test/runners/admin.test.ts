@@ -5,7 +5,7 @@
 
 import { describe, expect, it, jest } from '@jest/globals';
 import { listRunners, registerRunner, revokeRunner, runnerDto, runnerDtoFor, runnerEnableDeploy, testRunner, updateRunner } from '../../src/runners/admin.js';
-import { claimsOf, ORG, PARENT, PIPE, reply, runnerRow, testDeps, URL_A } from '../helpers/runner-fakes.js';
+import { claimsOf, FAKE_RUNNER_ACCOUNT, ORG, PARENT, PIPE, reply, runnerRow, testDeps, URL_A } from '../helpers/runner-fakes.js';
 
 async function refusal(p: Promise<unknown>) {
   try { await p; } catch (err) { return err as { status: number; code: string; message: string }; }
@@ -22,6 +22,12 @@ describe('registerRunner', () => {
     expect(deps.fetchMock.mock.calls).toHaveLength(1); // a ping, nothing else
     expect(runner).toMatchObject({ orgId: ORG, label: 'prod', functionUrl: URL_A, version: '1.2.3', regions: ['us-east-1'], health: 'healthy', status: 'active', createdBy: 'user-1' });
     expect(deps.store.runners.get(runner.id)).toBeDefined();
+  });
+
+  it('stores the AWS account and home region the verifying pong came from', async () => {
+    const deps = testDeps();
+    const runner = await registerRunner(deps, ORG, 'u', { label: 'prod', functionUrl: URL_A });
+    expect(deps.store.runners.get(runner.id)).toMatchObject({ awsAccountId: FAKE_RUNNER_ACCOUNT, awsHomeRegion: 'us-east-1' });
   });
 
   it('prefers the regions the admin named', async () => {

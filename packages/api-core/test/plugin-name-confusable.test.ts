@@ -8,7 +8,7 @@
 
 import { describe, it, expect } from '@jest/globals';
 import {
-  damerauLevenshtein, findConfusableName, isConfusableName, normalizeConfusableName,
+  damerauLevenshtein, findConfusableName, normalizeConfusableName,
 } from '../src/validation/plugin-name-confusable.js';
 
 const TOP = ['terraform', 'kubectl', 'docker-build', 'tfsec', 'eslint', 'helm'];
@@ -41,7 +41,7 @@ describe('damerauLevenshtein', () => {
   });
 });
 
-describe('findConfusableName / isConfusableName', () => {
+describe('findConfusableName', () => {
   it('flags look-alikes of top listings', () => {
     expect(findConfusableName('terraf0rm', TOP)).toBe('terraform');
     expect(findConfusableName('kube-ctl', TOP)).toBe('kubectl');
@@ -57,10 +57,10 @@ describe('findConfusableName / isConfusableName', () => {
   });
 
   it('lets clearly different names through', () => {
-    expect(isConfusableName('my-linter', TOP)).toBe(false);
-    expect(isConfusableName('terraform-docs', TOP)).toBe(false);
-    expect(isConfusableName('prettier', TOP)).toBe(false);
-    expect(isConfusableName('---', TOP)).toBe(false);
-    expect(isConfusableName('anything', [])).toBe(false);
+    expect(findConfusableName('my-linter', TOP)).toBeNull();
+    expect(findConfusableName('terraform-docs', TOP)).toBeNull();
+    expect(findConfusableName('prettier', TOP)).toBeNull();
+    expect(findConfusableName('---', TOP)).toBeNull();
+    expect(findConfusableName('anything', [])).toBeNull();
   });
 });

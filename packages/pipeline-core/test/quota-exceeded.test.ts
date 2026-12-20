@@ -23,6 +23,11 @@ describe('describeQuotaExceeded', () => {
     );
   });
 
+  it.each([body.details.resetAt, undefined])('says nothing about a reset for a quota that never resets (resetAt: %s)', (resetAt) => {
+    const stock = { ...body, details: { ...body.details, quotaType: 'dashboards', resetAt } };
+    expect(describeQuotaExceeded(stock, 'https://pb')).toMatch(/ quota reached \(25,000\/25,000\)\. Upgrade: /);
+  });
+
   it('is undefined for a plain 429 (a rate limit keeps rate-limit wording)', () => {
     expect(describeQuotaExceeded({ code: 'RATE_LIMITED', message: 'slow down' }, 'https://x')).toBeUndefined();
     expect(describeQuotaExceeded('Too Many Requests', 'https://x')).toBeUndefined();

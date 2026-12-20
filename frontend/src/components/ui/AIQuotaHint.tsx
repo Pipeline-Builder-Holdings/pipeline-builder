@@ -4,7 +4,8 @@
 import Link from 'next/link';
 import { KeyRound, Sparkles } from 'lucide-react';
 import { fmtNum, formatDateTime } from '@/lib/format';
-import { aiQuotaBlocked, isAITrialTier, type AIKeySource } from '@/lib/ai-quota';
+import { aiQuotaBlocked, isAITrialTier } from '@/lib/ai-quota';
+import type { AIKeySource } from '@/types';
 import type { AIQuota } from '@/hooks/useAIQuota';
 import { USAGE_BILLING_HREF, USAGE_PLANS_HREF } from '@/lib/tabbed-pages';
 

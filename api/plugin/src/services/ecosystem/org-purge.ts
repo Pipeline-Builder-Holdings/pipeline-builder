@@ -26,7 +26,7 @@ import { SYSTEM_ACTOR_ID } from '@pipeline-builder/api-core';
 import { schema } from '@pipeline-builder/pipeline-data';
 import { eq } from 'drizzle-orm';
 
-import { enqueueResign, kickResignJobs } from './resign.js';
+import { enqueueResign, kickResignJobs, REVOKE_GRACE } from './resign.js';
 import { atomically, elevated, publishers } from './store.js';
 
 /** `publishers.suspend_reason` for a publisher whose owning org was purged. */
@@ -49,7 +49,7 @@ export async function purgeOrgEcosystemFootprint(orgId: string, now: Date = new 
     // One transaction: the suspension never lands without its re-sign job.
     await atomically(async () => {
       await publishers.update(p.id, { suspendedAt: now, suspendReason: OWNER_ORG_DELETED });
-      await enqueueResign('publisher', p.id, 'suspend', SYSTEM_ACTOR_ID, null);
+      await enqueueResign('publisher', p.id, 'suspend', SYSTEM_ACTOR_ID, REVOKE_GRACE);
     });
     kickResignJobs();
     suspended = 1;

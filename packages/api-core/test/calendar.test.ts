@@ -3,11 +3,10 @@
 
 import { describe, it, expect } from '@jest/globals';
 import {
-  addDays, addMonths, addUtcMonths, civilIn, daysInMonth, endOf, instantOfCivil, isUsableTimeZone, isoDate, isoWeek,
+  addDays, addMonths, addUtcMonths, civilIn, daysInMonth, instantOfCivil, isUsableTimeZone, isoDate, isoWeek,
   parseUnitLabel, periodLabel, shiftUnit, startOf, startOfUnit, timeZoneAbbreviation, unitLabel, weekdayOf,
 } from '../src/utils/calendar.js';
 
-const utc = (s: string): Date => new Date(`${s}T00:00:00.000Z`);
 const d = (year: number, month: number, day: number) => ({ year, month, day });
 
 describe('month lengths', () => {
@@ -139,7 +138,7 @@ describe('zones', () => {
   it('a week across the March switch is 167 hours, not 168', () => {
     const at = new Date('2026-03-10T12:00:00Z');
     const start = startOf(at, 'week', { timeZone: NY });
-    const end = endOf(at, 'week', { timeZone: NY });
+    const end = startOf(new Date('2026-03-17T12:00:00Z'), 'week', { timeZone: NY });
     expect(start.toISOString()).toBe('2026-03-09T04:00:00.000Z');
     expect(startOf(new Date('2026-03-05T12:00:00Z'), 'week', { timeZone: NY }).toISOString()).toBe('2026-03-02T05:00:00.000Z');
     expect((end.getTime() - start.getTime()) / 3_600_000).toBe(168);
@@ -153,11 +152,6 @@ describe('zones', () => {
     expect(isoDate(lateSunday, NY)).toBe('2026-11-15');
     expect(periodLabel(lateSunday, 'week', { timeZone: NY })).toBe('2026-W46');
     expect(periodLabel(new Date('2026-01-01T03:00:00Z'), 'year', { timeZone: NY })).toBe('2025');
-  });
-
-  it('endOf is strictly after a boundary instant', () => {
-    expect(endOf(utc('2026-12-01'), 'month')).toEqual(utc('2027-01-01'));
-    expect(endOf(utc('2026-10-01'), 'quarter')).toEqual(utc('2027-01-01'));
   });
 
   it('the abbreviation follows DST', () => {

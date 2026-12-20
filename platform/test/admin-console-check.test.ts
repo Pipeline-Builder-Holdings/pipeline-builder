@@ -15,7 +15,7 @@
  * silent (a line per successful console request would bury the refusals).
  */
 
-import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const logWarn = jest.fn();
@@ -61,12 +61,16 @@ let adminOutcome: 'pass' | 'reject' = 'pass';
  * claim-only — no lookup, nothing to stub.
  */
 let activeOrg: string = SYSTEM_ORG;
+/** Set to model an operator staffed by Role: no superadmin flag, only these permissions. */
+let staffed: string[] | null = null;
 jest.unstable_mockModule('../src/middleware/index.js', () => ({
   requireAuth: (req: any, res: any, next: () => void) => {
     if (authOutcome === 'reject') {
       return res.status(401).json({ success: false, statusCode: 401, message: 'Token invalid', code: 'TOKEN_INVALID' });
     }
-    req.user = { sub: 'u-1', isSuperAdmin: true, organizationId: activeOrg };
+    req.user = staffed
+      ? { sub: 'u-1', isSuperAdmin: false, permissions: staffed, organizationId: activeOrg }
+      : { sub: 'u-1', isSuperAdmin: true, organizationId: activeOrg };
     next();
   },
   requireSystemAdmin: (_req: any, res: any, next: () => void) => {
@@ -301,5 +305,45 @@ describe('GET /admin/console-check — ADMITTED access is recorded', () => {
     incCounter.mockImplementationOnce(() => { throw new Error('Metrics registry not set'); });
     const { status } = await call({ 'X-PB-Console': 'database' });
     expect(status).toBe(204);
+  });
+});
+
+// The gateway forwards the browser's own headers on the auth subrequest, and
+// nginx routes on the NORMALIZED path while `X-Original-URI` is the raw one. So
+// neither a client-sent class nor an oddly spelled path may pick a cheaper gate
+// than the console the request actually reaches.
+describe('GET /admin/console-check — the class cannot be talked down', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    authOutcome = 'pass';
+    adminOutcome = 'reject';
+    activeOrg = SYSTEM_ORG;
+    staffed = ['observability_console:open'];
+  });
+  afterEach(() => { staffed = null; });
+
+  it('admits a telemetry-only operator to the telemetry consoles', async () => {
+    expect((await call({ 'X-Original-URI': '/grafana/d/abc?x=/pgadmin/' })).status).toBe(204);
+    expect((await call({ 'X-Original-URI': '/kiali/' })).status).toBe(204);
+  });
+
+  it.each([
+    ['the plain path', '/pgadmin/browser/', {}],
+    ['a client-stated class', '/pgadmin/browser/', { 'X-PB-Console': 'observability' }],
+    ['a client-stated class on mongo-express', '/mongo-express/db/platform/', { 'X-PB-Console': 'observability' }],
+    ['a dot segment', '/grafana/../pgadmin/', {}],
+    ['an encoded dot segment', '/grafana/%2e%2e/pgadmin/', {}],
+    ['an encoded slash', '/grafana/..%2Fpgadmin/', {}],
+    ['an encoded letter plus a stated class', '/%70gadmin/', { 'X-PB-Console': 'observability' }],
+    ['a doubled slash plus a stated class', '//pgadmin/', { 'X-PB-Console': 'observability' }],
+    ['a trailing dot segment plus a stated class', '/pgadmin/.', { 'X-PB-Console': 'observability' }],
+  ])('refuses that operator the database console through %s', async (_label, uri, extra) => {
+    const { status } = await call({ 'X-Original-URI': uri, ...extra });
+    expect(status).toBe(403);
+  });
+
+  it('still believes the gateway where the path names no console (the object store)', async () => {
+    staffed = ['objectstore_console:open'];
+    expect((await call({ 'X-Original-URI': '/audit-heads/org-1/latest.json', 'X-PB-Console': 'objectstore' })).status).toBe(204);
   });
 });

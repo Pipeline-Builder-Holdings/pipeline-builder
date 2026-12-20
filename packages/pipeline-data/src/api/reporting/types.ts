@@ -813,6 +813,10 @@ export interface DeployRow {
    * fixtures ⇒ treated as in-window. `t`/`f` tolerated (pg boolean text form).
    */
   in_window?: boolean | string | null;
+  /** The deploy's org: an incident only follows a deploy of its own org. */
+  org_id?: string | null;
+  /** Whether the deploy is of the requested pipeline (absent ⇒ true: no pipeline filter). */
+  in_scope?: boolean | string | null;
 }
 
 /** Raw post-deploy outcome marker row (from `deployment_outcomes`, in-window). */
@@ -844,6 +848,7 @@ export interface MttrPairRow {
  * → an automated post-deploy failure (CFR) + real recovery time (MTTR).
  */
 export interface IncidentRow {
+  org_id?: string | null;
   environment: string;
   opened_at: string | null;
   resolved_at: string | null;

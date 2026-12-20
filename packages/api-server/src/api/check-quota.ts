@@ -5,8 +5,9 @@ import { armDeferredQuotaCheck, callQuotaExemption, createLogger, emitCounter, e
 import type { QuotaCheckResult, QuotaType, QuotaService } from '@pipeline-builder/api-core';
 import type { Request, RequestHandler, Response, NextFunction } from 'express';
 import { getContext } from './get-context.js';
-import { apiServerConfig } from '../config.js';
 import { hasCompletedIdempotentResponse } from './idempotency-middleware.js';
+import { requestPath } from './request-path.js';
+import { apiServerConfig } from '../config.js';
 
 const logger = createLogger('check-quota');
 
@@ -128,6 +129,31 @@ async function readCheck(quotaService: QuotaService, orgId: string, quotaType: Q
 }
 
 /**
+ * Whether `req` neither spends nor is refused by `quotaType` — ONE rule for the
+ * gate ({@link checkQuota}) and the meter (`meterQuotaOnSuccess`): a service
+ * principal always; for `apiCalls` also an impersonation session, an on-behalf
+ * hop and the console-polling `QUOTA_EXEMPT_ROUTES`.
+ */
+export function isQuotaExempt(req: Request, quotaType: QuotaType): boolean {
+  const exemption = callQuotaExemption(req);
+  if (exemption === 'service') return true;
+  return quotaType === 'apiCalls' && (!!exemption || isQuotaExemptRoute(req.method, requestPath(req)));
+}
+
+/**
+ * The org whose counter `req` reads and moves: the context identity's
+ * (normalized), else — platform attaches no context — the verified auth org. The
+ * gate and the meter must agree, or increments land on a key the check never reads.
+ */
+export function quotaOrgId(req: Request): string | undefined {
+  try {
+    return getContext(req).identity.orgId;
+  } catch {
+    return req.user?.organizationId;
+  }
+}
+
+/**
  * Create middleware that checks a specific quota type before proceeding.
  *
  * On quota exceeded, returns a 429 response with quota details (quotaType,
@@ -179,20 +205,10 @@ export function checkQuota(
       return next();
     }
 
-    const exemption = callQuotaExemption(req);
-    if (exemption === 'service' || (exemption && baseQuotaType === 'apiCalls')) return next();
-    if (baseQuotaType === 'apiCalls' && isQuotaExemptRoute(req.method, requestPath(req))) return next();
+    if (isQuotaExempt(req, baseQuotaType)) return next();
 
     const quotaType = meteredQuotaTypeFor(req, baseQuotaType);
-    let orgId: string | undefined;
-
-    try {
-      orgId = getContext(req).identity.orgId;
-    } catch {
-      // No request context (platform attaches none): the verified auth org — the
-      // same fallback `meterQuotaOnSuccess` uses, so both read one counter.
-      orgId = req.user.organizationId;
-    }
+    const orgId = quotaOrgId(req);
 
     // No org, nothing to bill (the meter skips it too). Not a 400: run deferred
     // from `requireAuth` this precedes the route's own `requireOrgId`, and a
@@ -245,11 +261,6 @@ export function checkQuota(
     // handling, not be mistaken for a quota-service failure and run next() twice.
     next();
   }, { kind: 'quota', mode: 'check', quotaType: baseQuotaType });
-}
-
-/** The service-local request path, without the query string. */
-export function requestPath(req: Request): string {
-  return (req.originalUrl ?? req.url ?? '').split('?')[0] ?? '';
 }
 
 /**

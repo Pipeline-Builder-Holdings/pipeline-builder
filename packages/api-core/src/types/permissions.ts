@@ -108,8 +108,18 @@ export interface PermissionMeta {
 }
 
 /**
+ * Who may ever hold a permission. Required on every entry, so a new permission
+ * cannot become grantable in a tenant by being left off a list:
+ *  - `org`        any org may put it in a custom Role;
+ *  - `system-org` only a Role in the system org ({@link SYSTEM_ORG_ONLY_PERMISSIONS});
+ *  - `superadmin` no Role at all ({@link SUPERADMIN_ONLY_PERMISSIONS}).
+ */
+type PermissionScope = 'org' | 'system-org' | 'superadmin';
+
+/**
  * Every permission, keyed by id, with the display metadata the permission-picker
- * UI shows (label, description, the category it groups under), in picker order.
+ * UI shows (label, description, the category it groups under) and its
+ * {@link PermissionScope}, in picker order.
  * The comment above an entry is that permission's design note.
  *
  * This module is the SINGLE catalog for backend and browser alike: it has no
@@ -118,9 +128,9 @@ export interface PermissionMeta {
  * a hand-maintained mirror.
  */
 const PERMISSION_DEFS = {
-  'pipelines:read': { label: 'View pipelines', description: 'View pipelines and their executions', category: 'Pipelines' },
-  'pipelines:write': { label: 'Manage pipelines', description: 'Create, edit, and delete pipelines', category: 'Pipelines' },
-  'pipelines:publish': { label: 'Publish pipelines', description: 'Make pipelines public (org-wide/catalog visibility)', category: 'Pipelines' },
+  'pipelines:read': { label: 'View pipelines', description: 'View pipelines and their executions', category: 'Pipelines', scope: 'org' },
+  'pipelines:write': { label: 'Manage pipelines', description: 'Create, edit, and delete pipelines', category: 'Pipelines', scope: 'org' },
+  'pipelines:publish': { label: 'Publish pipelines', description: 'Make pipelines public (org-wide/catalog visibility)', category: 'Pipelines', scope: 'org' },
   // The pipeline REGISTRY (`POST`/`DELETE /pipelines/registry`): which deployed
   // stack backs a pipeline, and the step manifest of plugin digests it runs.
   // Split out of `pipelines:write` so the CodeBuild synth can keep that record
@@ -128,7 +138,7 @@ const PERMISSION_DEFS = {
   // `pipelines:write` could rewrite every pipeline the org owns. People get it
   // beside `pipelines:write` (the Member bundle); the `pipeline-register`
   // service account holds it alone.
-  'pipeline_registry:write': { label: 'Register deployments', description: 'Record and remove the deployed stack and step manifest behind a pipeline (the pipeline registry)', category: 'Pipelines' },
+  'pipeline_registry:write': { label: 'Register deployments', description: 'Record and remove the deployed stack and step manifest behind a pipeline (the pipeline registry)', category: 'Pipelines', scope: 'org' },
   // The org's managed-toolchain DEFAULT: which toolchain release every unpinned pipeline in the org (and its
   // teams that set none) synthesizes with on its next run. Org-assignable, so
   // Admin and Owner hold it; NOT in Member or any pipeline-editor bundle. Split
@@ -137,17 +147,17 @@ const PERMISSION_DEFS = {
   // `plugin_installs:manage` governs future installs, not running pipelines.
   // It never confers anything on the platform default, canary or catalog.
   // Every write also needs `requireStepUp`.
-  'toolchain:manage': { label: 'Manage the org toolchain default', description: "Choose which managed toolchain release your org's unpinned pipelines (and teams without their own) build with, or follow the platform default", category: 'Pipelines' },
+  'toolchain:manage': { label: 'Manage the org toolchain default', description: "Choose which managed toolchain release your org's unpinned pipelines (and teams without their own) build with, or follow the platform default", category: 'Pipelines', scope: 'org' },
   // Golden-path pipeline templates. Split out of `pipelines:*` so a platform
   // team can curate the starter catalog WITHOUT write access to every pipeline
   // (and vice versa). `:publish` maps to the
   // template ladder's `public` rung; `org` and `private` need only `:write`.
-  'templates:read': { label: 'View templates', description: 'View the golden-path template catalog', category: 'Templates' },
-  'templates:write': { label: 'Manage templates', description: 'Author, edit, and delete pipeline templates', category: 'Templates' },
-  'templates:publish': { label: 'Publish templates', description: 'Share a template beyond your org (public visibility)', category: 'Templates' },
-  'plugins:read': { label: 'View plugins', description: 'View plugins and builds', category: 'Plugins' },
-  'plugins:write': { label: 'Manage plugins', description: 'Create, upload, edit, and delete plugins', category: 'Plugins' },
-  'plugins:publish': { label: 'Publish plugins', description: 'Make plugins public (org-wide/catalog visibility)', category: 'Plugins' },
+  'templates:read': { label: 'View templates', description: 'View the golden-path template catalog', category: 'Templates', scope: 'org' },
+  'templates:write': { label: 'Manage templates', description: 'Author, edit, and delete pipeline templates', category: 'Templates', scope: 'org' },
+  'templates:publish': { label: 'Publish templates', description: 'Share a template beyond your org (public visibility)', category: 'Templates', scope: 'org' },
+  'plugins:read': { label: 'View plugins', description: 'View plugins and builds', category: 'Plugins', scope: 'org' },
+  'plugins:write': { label: 'Manage plugins', description: 'Create, upload, edit, and delete plugins', category: 'Plugins', scope: 'org' },
+  'plugins:publish': { label: 'Publish plugins', description: 'Make plugins public (org-wide/catalog visibility)', category: 'Plugins', scope: 'org' },
   // Plugin ecosystem (docs/plugin-publishing.md). Org-assignable:
   //  - `plugins:install`        — install/upgrade/uninstall listings (or REQUEST
   //                               an install when the org's policy needs approval).
@@ -158,17 +168,17 @@ const PERMISSION_DEFS = {
   // System-org-only (see SYSTEM_ORG_ONLY_PERMISSIONS):
   //  - `plugins:moderate`       — decide publish requests, moderate, yank, advisories.
   //  - `publishers:verify`      — publisher tiers, profile changes, transfers.
-  'plugins:install': { label: 'Install plugins', description: 'Install, upgrade, and uninstall ecosystem plugins (or request an install when your org requires approval)', category: 'Plugin Ecosystem' },
-  'plugin_installs:manage': { label: 'Manage plugin installs', description: "Set your org's plugin consumption policy and approve or deny install requests within the org", category: 'Plugin Ecosystem' },
-  'publishers:manage': { label: 'Manage publisher profile', description: "Manage your org's publisher profile and submit publish, verification, transfer, and advisory requests", category: 'Plugin Ecosystem' },
-  'plugins:moderate': { label: 'Moderate the plugin ecosystem', description: 'Decide publish requests, moderate submissions and reviews, yank versions, and publish advisories (system org only)', category: 'Plugin Ecosystem' },
-  'publishers:verify': { label: 'Verify publishers', description: 'Approve Verified applications, publisher tier and profile changes, and ownership transfers (system org only)', category: 'Plugin Ecosystem' },
+  'plugins:install': { label: 'Install plugins', description: 'Install, upgrade, and uninstall ecosystem plugins (or request an install when your org requires approval)', category: 'Plugin Ecosystem', scope: 'org' },
+  'plugin_installs:manage': { label: 'Manage plugin installs', description: "Set your org's plugin consumption policy and approve or deny install requests within the org", category: 'Plugin Ecosystem', scope: 'org' },
+  'publishers:manage': { label: 'Manage publisher profile', description: "Manage your org's publisher profile and submit publish, verification, transfer, and advisory requests", category: 'Plugin Ecosystem', scope: 'org' },
+  'plugins:moderate': { label: 'Moderate the plugin ecosystem', description: 'Decide publish requests, moderate submissions and reviews, yank versions, and publish advisories (system org only)', category: 'Plugin Ecosystem', scope: 'system-org' },
+  'publishers:verify': { label: 'Verify publishers', description: 'Approve Verified applications, publisher tier and profile changes, and ownership transfers (system org only)', category: 'Plugin Ecosystem', scope: 'system-org' },
   // Platform operations (system-org only). The cross-tenant operator surfaces
   // that used to require the superadmin FLAG, so a deployment can staff them
   // with a Role instead of handing out implicit-all. Split because the two carry
   // different risk: reading what a deploy configured is not the same as moving
   // another organisation's money.
-  'platform:read': { label: 'View platform operations', description: 'Read the platform settings and the cross-tenant organization list (system org only)', category: 'Platform operations' },
+  'platform:read': { label: 'View platform operations', description: 'Read the platform settings and the cross-tenant organization list (system org only)', category: 'Platform operations', scope: 'system-org' },
   // The cross-tenant ORG LIST, split out of `platform:read` because that one
   // permission was doing two jobs with different blast radii: reading what a
   // DEPLOY was configured to do (RLS mode, KMS posture, the rendered alert
@@ -179,14 +189,14 @@ const PERMISSION_DEFS = {
   //
   // Same mistake, and same fix, as `consoles:datastore` before it was split by
   // what a mistaken grant costs.
-  'orgs:read': { label: 'View all organizations', description: 'List and open every organization on the deployment \u2014 the roster the operator surfaces work from (system org only)', category: 'Platform operations' },
+  'orgs:read': { label: 'View all organizations', description: 'List and open every organization on the deployment \u2014 the roster the operator surfaces work from (system org only)', category: 'Platform operations', scope: 'system-org' },
   // The Toolchain CONSOLE (named after `billing:operate`): publish
   // lifecycle, canary membership and THE platform default — every org without
   // its own default moves with it. System-org-only (otherwise ADMIN_PERMISSIONS,
   // derived from ORG_ASSIGNABLE_PERMISSIONS, would hand it to every tenant
   // Admin); carried by Platform Operator. Every write also needs `requireStepUp`.
-  'toolchain:operate': { label: 'Operate the platform toolchain', description: 'Run the Toolchain console: canary membership, release notes, deprecate / yank / delete releases, and set the platform default every org without its own follows (system org only)', category: 'Platform operations' },
-  'billing:operate': { label: 'Operate discounts and promotions', description: 'Create, apply and revoke discount tokens and promotion campaigns across tenants (system org only)', category: 'Platform operations' },
+  'toolchain:operate': { label: 'Operate the platform toolchain', description: 'Run the Toolchain console: canary membership, release notes, deprecate / yank / delete releases, and set the platform default every org without its own follows (system org only)', category: 'Platform operations', scope: 'system-org' },
+  'billing:operate': { label: 'Operate discounts and promotions', description: 'Create, apply and revoke discount tokens and promotion campaigns across tenants (system org only)', category: 'Platform operations', scope: 'system-org' },
   // The operator consoles, split by BLAST RADIUS rather than by product. Three
   // permissions for five consoles, because what a mistaken grant costs differs
   // by an order of magnitude at each step:
@@ -221,15 +231,19 @@ const PERMISSION_DEFS = {
   // opens that console is S3 Object Lock with a retain-until-date
   // (`platform/src/services/audit-head-export.ts`), which holds regardless of
   // any permission here.
-  'observability_console:open': { label: 'Open the observability consoles', description: 'Open Grafana and Kiali — dashboards, traffic and mesh health across every tenant (system org only)', category: 'Platform operations' },
-  'database_console:open': { label: 'Open the database consoles', description: 'Open pgAdmin and mongo-express — a direct read/write shell over every tenant\u2019s rows (system org only)', category: 'Platform operations' },
-  'objectstore_console:open': { label: 'Open the object-store console', description: 'Open the RustFS (S3) console — list and delete objects in every bucket, including the audit chain (system org only)', category: 'Platform operations' },
+  'observability_console:open': { label: 'Open the observability consoles', description: 'Open Grafana and Kiali — dashboards, traffic and mesh health across every tenant (system org only)', category: 'Platform operations', scope: 'system-org' },
+  'database_console:open': { label: 'Open the database consoles', description: 'Open pgAdmin and mongo-express — a direct read/write shell over every tenant\u2019s rows (system org only)', category: 'Platform operations', scope: 'system-org' },
+  'objectstore_console:open': { label: 'Open the object-store console', description: 'Open the RustFS (S3) console — list and delete objects in every bucket, including the audit chain (system org only)', category: 'Platform operations', scope: 'system-org' },
   // On-call (system-org only). Reads the paging POSTURE and sends a test page.
   // Not a schedule editor — the provider owns the rota — and deliberately not a
   // settings surface either, because every knob is operator-side env. What it
   // grants is the one thing a product surface can give that a shell cannot:
   // "will we actually be paged", answerable without cluster access.
-  'oncall:manage': { label: 'Manage on-call paging', description: 'Read the paging posture and send a test page (system org only; the rota lives with the provider)', category: 'On-call' },
+  // Paging is the vendor's own operational concern and grants NO tenant access
+  // — `isSystemOrgId` is a content-owner check, not a privilege gate — so a
+  // tenant role must never be able to carry it, and a tenant must never be able
+  // to make this deployment send a page.
+  'oncall:manage': { label: 'Manage on-call paging', description: 'Read the paging posture and send a test page (system org only; the rota lives with the provider)', category: 'On-call', scope: 'system-org' },
   // The vendor's other operational TASKS (system org only). Each exists so a
   // superadmin can staff one job with a Role instead of the superadmin flag —
   // before these, 34 routes were reachable only by someone who also held
@@ -242,72 +256,96 @@ const PERMISSION_DEFS = {
   // the canned replies. Each gates its task's READS as well as its writes,
   // against the usual convention, because these tables carry no `org_id` — there
   // is no tenancy boundary underneath to fall back on.
-  'support_cases:write': { label: 'Work the support desk', description: 'Triage the support queue, assign and re-prioritise cases, write internal notes, and record incidents against a support contract (system org only)', category: 'Support desk' },
-  'support_content:write': { label: 'Author canned replies', description: 'Write and retire the reusable support replies offered to every customer (system org only)', category: 'Support desk' },
+  'support_cases:write': { label: 'Work the support desk', description: 'Triage the support queue, assign and re-prioritise cases, write internal notes, and record incidents against a support contract (system org only)', category: 'Support desk', scope: 'system-org' },
+  'support_content:write': { label: 'Author canned replies', description: 'Write and retire the reusable support replies offered to every customer (system org only)', category: 'Support desk', scope: 'system-org' },
   // Cross-tenant subscriptions. Read is split from write because a read-only
   // holder is a real job here: someone who reports on revenue and plan mix
   // without being able to change a plan or cancel one.
-  'subscriptions:read': { label: 'View all subscriptions', description: 'View every organization\u2019s subscription, plan mix and billing events (system org only)', category: 'Platform operations' },
-  'subscriptions:manage': { label: 'Change any subscription', description: 'Change a plan, set a support floor, and cancel an organization\u2019s subscription (system org only)', category: 'Platform operations' },
+  'subscriptions:read': { label: 'View all subscriptions', description: 'View every organization\u2019s subscription, plan mix and billing events (system org only)', category: 'Platform operations', scope: 'system-org' },
+  'subscriptions:manage': { label: 'Change any subscription', description: 'Change a plan, set a support floor, and cancel an organization\u2019s subscription (system org only)', category: 'Platform operations', scope: 'system-org' },
   // The org lifecycle ACROSS tenants: rename, delete, change tier, move under a
   // new parent. Distinct from `org_settings:write`, which is an org acting on
   // itself.
-  'orgs:manage': { label: 'Administer any organization', description: 'Rename, re-tier, move and delete any organization (system org only)', category: 'Platform operations' },
+  'orgs:manage': { label: 'Administer any organization', description: 'Rename, re-tier, move and delete any organization (system org only)', category: 'Platform operations', scope: 'system-org' },
   // Cross-tenant quota writes. The matching reads (`/quotas/all`, `/at-risk`)
   // ride `platform:read` with the rest of the operator dashboard, so someone
   // watching for exhaustion does not need the ability to raise a limit.
-  'quotas:manage': { label: 'Change any quota', description: 'Raise, reset and clear another organization\u2019s quotas (system org only; viewing them rides platform:read)', category: 'Platform operations' },
+  'quotas:manage': { label: 'Change any quota', description: 'Raise, reset and clear another organization\u2019s quotas (system org only; viewing them rides platform:read)', category: 'Platform operations', scope: 'system-org' },
   // The plugin BUILD queue — depth, stalls, and purging the dead-letter queue.
   // Distinct from `plugins:moderate`, which is ecosystem governance: this is
   // infrastructure, and the people who run it are not the people who review
   // submissions.
-  'plugin_queue:manage': { label: 'Run the plugin build queue', description: 'Read build-queue depth and purge the dead-letter queue (system org only)', category: 'Platform operations' },
-  'compliance:read': { label: 'View compliance', description: 'View compliance rules, policies, and scans', category: 'Compliance' },
-  'compliance:write': { label: 'Manage compliance', description: 'Create and edit rules, policies, and exemptions', category: 'Compliance' },
-  'members:manage': { label: 'Manage members', description: 'Add, remove, and change roles of org members', category: 'Members & Access' },
-  'roles:manage': { label: 'Manage roles', description: 'Create, edit, and delete roles', category: 'Members & Access' },
-  'invitations:manage': { label: 'Manage invitations', description: 'Send, resend, and revoke invitations', category: 'Members & Access' },
+  'plugin_queue:manage': { label: 'Run the plugin build queue', description: 'Read build-queue depth and purge the dead-letter queue (system org only)', category: 'Platform operations', scope: 'system-org' },
+  'compliance:read': { label: 'View compliance', description: 'View compliance rules, policies, and scans', category: 'Compliance', scope: 'org' },
+  'compliance:write': { label: 'Manage compliance', description: 'Create and edit rules, policies, and exemptions', category: 'Compliance', scope: 'org' },
+  'members:manage': { label: 'Manage members', description: 'Add, remove, and change roles of org members', category: 'Members & Access', scope: 'org' },
+  'roles:manage': { label: 'Manage roles', description: 'Create, edit, and delete roles', category: 'Members & Access', scope: 'org' },
+  'invitations:manage': { label: 'Manage invitations', description: 'Send, resend, and revoke invitations', category: 'Members & Access', scope: 'org' },
   // Org-scoped service accounts (non-human principals) and their access keys.
   // Split out of `members:manage` because a service account is a CREDENTIAL
   // holder, not a person: granting someone the ability to mint long-lived
   // machine keys is a different decision from letting them manage the roster.
-  'service_accounts:manage': { label: 'Manage service accounts', description: 'Create org service accounts, assign their roles, and issue or revoke their keys', category: 'Members & Access' },
-  'dashboards:read': { label: 'View dashboards', description: 'View custom dashboards', category: 'Observability' },
-  'dashboards:write': { label: 'Manage dashboards', description: 'Create and edit custom dashboards', category: 'Observability' },
-  'observability:read': { label: 'View alerting', description: 'View alert rules and destinations', category: 'Observability' },
-  'observability:write': { label: 'Manage alerting', description: 'Create and edit alert rules and destinations', category: 'Observability' },
+  'service_accounts:manage': { label: 'Manage service accounts', description: 'Create org service accounts, assign their roles, and issue or revoke their keys', category: 'Members & Access', scope: 'org' },
+  'dashboards:read': { label: 'View dashboards', description: 'View custom dashboards', category: 'Observability', scope: 'org' },
+  'dashboards:write': { label: 'Manage dashboards', description: 'Create and edit custom dashboards', category: 'Observability', scope: 'org' },
+  'observability:read': { label: 'View alerting', description: 'View alert rules and destinations', category: 'Observability', scope: 'org' },
+  'observability:write': { label: 'Manage alerting', description: 'Create and edit alert rules and destinations', category: 'Observability', scope: 'org' },
   // `logs:export` is split OUT of `observability:read` deliberately. Reading
   // logs in the UI is paged and ephemeral; EXPORTING them is bulk egress that
   // leaves the building and outlives a revoked session, so an org admin must be
   // able to grant log viewing without granting downloads.
-  'logs:export': { label: 'Download logs', description: "Download your organization's log entries as a file (viewing logs only needs 'View alerting')", category: 'Observability' },
+  'logs:export': { label: 'Download logs', description: "Download your organization's log entries as a file (viewing logs only needs 'View alerting')", category: 'Observability', scope: 'org' },
   // The org's own hash-chained audit trail. ORG-ASSIGNABLE, unlike the platform
   // operations pair: the rows an org reads are its own (the query predicate is
   // `orgId` OR `affectedOrgId`), so delegating it is an org's decision — a
   // compliance reviewer can be given the trail without being made an admin of
   // everything that produced it. Read-only by construction; there is no write.
-  'audit:read': { label: 'View the audit log', description: "Read the organization's own tamper-evident audit trail", category: 'Observability' },
-  'reports:read': { label: 'View reports', description: 'View analytics and reports', category: 'Insights' },
-  'reports:rollup': { label: 'Roll up team reports', description: 'Include descendant teams when viewing reports', category: 'Insights' },
+  'audit:read': { label: 'View the audit log', description: "Read the organization's own tamper-evident audit trail", category: 'Observability', scope: 'org' },
+  'reports:read': { label: 'View reports', description: 'View analytics and reports', category: 'Insights', scope: 'org' },
+  'reports:rollup': { label: 'Roll up team reports', description: 'Include descendant teams when viewing reports', category: 'Insights', scope: 'org' },
   // Stakeholder reports. `reports:read` stays the FREE on-demand dashboard read;
   // these two are the add-on's write surface — `author` saves/schedules/drafts a
   // report, `share` publishes it beyond the platform (PDF, email, share links).
   // Split because publishing externally is a different risk from composing:
   // a lead can be allowed to build reports without being allowed to email them out.
-  'reports:write': { label: 'Author stakeholder reports', description: 'Create, schedule and draft scheduled reports for managers', category: 'Insights' },
-  'reports:publish': { label: 'Publish reports externally', description: 'Publish a report and mint expiring share links for people outside the platform', category: 'Insights' },
-  'messages:read': { label: 'View messages', description: 'View messages and announcements', category: 'Messaging' },
-  'messages:write': { label: 'Send messages', description: 'Send messages and announcements', category: 'Messaging' },
-  'billing:read': { label: 'View billing', description: 'View subscriptions and usage', category: 'Billing & Quotas' },
-  'billing:manage': { label: 'Manage billing', description: 'Manage subscriptions, add-ons, and the billing portal', category: 'Billing & Quotas' },
-  'quotas:read': { label: 'View quotas', description: 'View organization quotas and usage', category: 'Billing & Quotas' },
+  'reports:write': { label: 'Author stakeholder reports', description: 'Create, schedule and draft scheduled reports for managers', category: 'Insights', scope: 'org' },
+  'reports:publish': { label: 'Publish reports externally', description: 'Publish a report and mint expiring share links for people outside the platform', category: 'Insights', scope: 'org' },
+  'messages:read': { label: 'View messages', description: 'View messages and announcements', category: 'Messaging', scope: 'org' },
+  'messages:write': { label: 'Send messages', description: 'Send messages and announcements', category: 'Messaging', scope: 'org' },
+  'billing:read': { label: 'View billing', description: 'View subscriptions and usage', category: 'Billing & Quotas', scope: 'org' },
+  'billing:manage': { label: 'Manage billing', description: 'Manage subscriptions, add-ons, and the billing portal', category: 'Billing & Quotas', scope: 'org' },
+  'quotas:read': { label: 'View quotas', description: 'View organization quotas and usage', category: 'Billing & Quotas', scope: 'org' },
   // Registry. Three rungs, because the write half has two very different
   // blast radii: `write` COPIES a manifest (additive — it creates a tag,
   // nothing stops resolving), `purge` DELETES one (a tenant's pipeline or a
   // digest-pinned plugin image can stop resolving, with no undo).
-  'registry:read': { label: 'View registry', description: 'View the container image registry', category: 'Registry' },
-  'registry:write': { label: 'Copy container images', description: 'Copy and promote a container image into another repository', category: 'Registry' },
-  'registry:purge': { label: 'Delete container images', description: 'Delete images and repositories, and run registry garbage collection', category: 'Registry' },
+  // Reading the image registry: repository names, tags, manifests, blobs and the
+  // storage rollup. Promoted out of SUPERADMIN_ONLY because the registry browser
+  // was invisible to every Role, so a Platform Operator debugging a failed
+  // plugin build could see the build queue and its dead letters but not the
+  // images the build produced — and the only way to look was the superadmin
+  // flag. It stays system-org-only (no tenant Role may carry it) and is paired
+  // with a per-repo org-ownership filter that runs AFTER it, so widening the
+  // permission does not widen which repositories a holder can reach: a
+  // system-org member who is not a superadmin sees `system/*`, `library/*` and
+  // `public/*` — this deployment's own base and plugin images — and no tenant's
+  // `org-*` repositories at all (`canReadRepo` in the image-registry service).
+  'registry:read': { label: 'View registry', description: 'View the container image registry', category: 'Registry', scope: 'system-org' },
+  // Copying/promoting an image. System-org-only rather than superadmin-only
+  // because it is ADDITIVE: it writes a new tag and makes nothing stop
+  // resolving, and `canWriteRepo` confines a non-superadmin system-org caller
+  // to `system/*` regardless. Deliberately carried by NO built-in bundle today
+  // — promoting an image is a job, not a side effect of running the deployment,
+  // so it waits for a Role of its own rather than riding along with
+  // `platform:read`.
+  'registry:write': { label: 'Copy container images', description: 'Copy and promote a container image into another repository', category: 'Registry', scope: 'system-org' },
+  // Superadmin-only. `registry:read` and `registry:write` once were too. What stays is the
+  // destructive rung alone: deleting a manifest or a whole repository, and the
+  // GC prune, each of which can remove an image a tenant's pipeline still
+  // resolves — including the digest-pinned plugin images the supply chain
+  // verifies against. That is the one registry action with no undo, so it keeps
+  // the narrowest possible audience: the flag, and never a Role.
+  'registry:purge': { label: 'Delete container images', description: 'Delete images and repositories, and run registry garbage collection', category: 'Registry', scope: 'superadmin' },
   // Impersonation — viewing the platform as somebody else. Three ids, because
   // three different parties are involved and each decision belongs to a
   // different one of them (docs/permissions.md#impersonation):
@@ -318,9 +356,20 @@ const PERMISSION_DEFS = {
   //  - `impersonation:approve` the TENANT answering a consent request.
   // `org_impersonation:write` below is a fourth thing again: the POLICY that
   // decides whether consent is needed at all.
-  'impersonation:open': { label: 'Open an impersonation session', description: "View a customer's account as one of its users, with that organization's consent", category: 'Impersonation' },
-  'impersonation:approve': { label: 'Answer impersonation requests', description: 'Approve or deny a request to view a member of this organization as that member', category: 'Impersonation' },
-  'team_access:open': { label: "View a team member's account", description: "View a member of one of this organization's teams as that member (read-only)", category: 'Impersonation' },
+  // Opening a cross-tenant impersonation session. System-org-only for the
+  // obvious reason — it views an organisation the holder is not a member of —
+  // and it is the ONE permission in this list that also has to clear a gate the
+  // permission system does not own: the target organisation's consent (its
+  // `org_impersonation:write` policy), plus aal2 and a strong step-up. The
+  // permission says who may ASK; the tenant still answers.
+  //
+  // It does NOT cover emergency access. `POST /:userId/breakglass` bypasses
+  // tenant consent and so stays on the superadmin flag alone, approved by a
+  // SECOND superadmin (four-eyes). A permission that could be delegated must not
+  // be able to walk past consent.
+  'impersonation:open': { label: 'Open an impersonation session', description: "View a customer's account as one of its users, with that organization's consent", category: 'Impersonation', scope: 'system-org' },
+  'impersonation:approve': { label: 'Answer impersonation requests', description: 'Approve or deny a request to view a member of this organization as that member', category: 'Impersonation', scope: 'org' },
+  'team_access:open': { label: "View a team member's account", description: "View a member of one of this organization's teams as that member (read-only)", category: 'Impersonation', scope: 'org' },
   // Organization settings. Four RESOURCES, each with the `:write` action, rather
   // than one `org` resource with four noun-shaped actions — these are the org's
   // own configuration state, which is what `:write` means here (`:manage` is
@@ -340,17 +389,23 @@ const PERMISSION_DEFS = {
   // `open`. All remain org-assignable and are seeded into the admin/owner
   // bundles (via ORG_ASSIGNABLE_PERMISSIONS) so existing admins keep full
   // access.
-  'org_settings:write': { label: 'Organization settings', description: 'Manage general org settings and AI config', category: 'Organization' },
-  'org_idp:write': { label: 'Manage SSO/IdP', description: 'Configure single sign-on and identity providers', category: 'Organization' },
-  'org_kms:write': { label: 'Manage encryption keys', description: 'Configure customer-managed KMS encryption keys', category: 'Organization' },
-  'org_impersonation:write': { label: 'Manage impersonation policy', description: 'Control whether platform operators may view the organization as one of its members', category: 'Organization' },
-} satisfies Record<string, { label: string; description: string; category: string }>;
+  'org_settings:write': { label: 'Organization settings', description: 'Manage general org settings and AI config', category: 'Organization', scope: 'org' },
+  'org_idp:write': { label: 'Manage SSO/IdP', description: 'Configure single sign-on and identity providers', category: 'Organization', scope: 'org' },
+  'org_kms:write': { label: 'Manage encryption keys', description: 'Configure customer-managed KMS encryption keys', category: 'Organization', scope: 'org' },
+  'org_impersonation:write': { label: 'Manage impersonation policy', description: 'Control whether platform operators may view the organization as one of its members', category: 'Organization', scope: 'org' },
+} satisfies Record<string, Omit<PermissionMeta, 'id'> & { scope: PermissionScope }>;
 
 /** All valid permissions (order determines display order in the picker). */
 export const ALL_PERMISSIONS = Object.keys(PERMISSION_DEFS) as readonly Permission[];
 
 /** The permission catalog with display metadata, in picker order. */
-export const PERMISSION_CATALOG: readonly PermissionMeta[] = ALL_PERMISSIONS.map((id) => ({ id, ...PERMISSION_DEFS[id] }));
+export const PERMISSION_CATALOG: readonly PermissionMeta[] = ALL_PERMISSIONS.map((id) => {
+  const { label, description, category } = PERMISSION_DEFS[id];
+  return { id, label, description, category };
+});
+
+/** The permissions of one {@link PermissionScope}, in catalog order. */
+const permissionsScoped = (scope: PermissionScope): readonly Permission[] => ALL_PERMISSIONS.filter((p) => PERMISSION_DEFS[p].scope === scope);
 
 /** Human label for a permission id (falls back to the raw id for an unknown one). */
 export function permissionLabel(id: string): string {
@@ -389,15 +444,7 @@ export function isValidPermission(value: string): value is Permission {
  * superadmin-only. This list ALSO blocks custom-Role authoring from requesting
  * them (see platform `sanitizePermissions`).
  */
-export const SUPERADMIN_ONLY_PERMISSIONS: readonly Permission[] = [
-  // `registry:read` and `registry:write` were both here. What stays is the
-  // destructive rung alone: deleting a manifest or a whole repository, and the
-  // GC prune, each of which can remove an image a tenant's pipeline still
-  // resolves — including the digest-pinned plugin images the supply chain
-  // verifies against. That is the one registry action with no undo, so it keeps
-  // the narrowest possible audience: the flag, and never a Role.
-  'registry:purge',
-];
+export const SUPERADMIN_ONLY_PERMISSIONS: readonly Permission[] = permissionsScoped('superadmin');
 
 /**
  * Permissions that govern the PLUGIN ECOSYSTEM and may be held only inside the
@@ -422,70 +469,7 @@ export const SUPERADMIN_ONLY_PERMISSIONS: readonly Permission[] = [
  * two live routes (the paging posture read and the test page), unlike
  * `registry:*`.
  */
-export const SYSTEM_ORG_ONLY_PERMISSIONS: readonly Permission[] = [
-  'plugins:moderate',
-  'publishers:verify',
-  // The cross-tenant operator surfaces, system-org-only for the same reason the
-  // consoles are: they read and move things belonging to organisations the
-  // holder is not a member of, so they must never be grantable inside a tenant.
-  'platform:read',
-  'orgs:read',
-  // Reading the image registry: repository names, tags, manifests, blobs and the
-  // storage rollup. Promoted out of SUPERADMIN_ONLY because the registry browser
-  // was invisible to every Role, so a Platform Operator debugging a failed
-  // plugin build could see the build queue and its dead letters but not the
-  // images the build produced — and the only way to look was the superadmin
-  // flag. It stays system-org-only (no tenant Role may carry it) and is paired
-  // with a per-repo org-ownership filter that runs AFTER it, so widening the
-  // permission does not widen which repositories a holder can reach: a
-  // system-org member who is not a superadmin sees `system/*`, `library/*` and
-  // `public/*` — this deployment's own base and plugin images — and no tenant's
-  // `org-*` repositories at all (`canReadRepo` in the image-registry service).
-  'registry:read',
-  // Copying/promoting an image. System-org-only rather than superadmin-only
-  // because it is ADDITIVE: it writes a new tag and makes nothing stop
-  // resolving, and `canWriteRepo` confines a non-superadmin system-org caller
-  // to `system/*` regardless. Deliberately carried by NO built-in bundle today
-  // — promoting an image is a job, not a side effect of running the deployment,
-  // so it waits for a Role of its own rather than riding along with
-  // `platform:read`.
-  'registry:write',
-  'billing:operate',
-  'observability_console:open',
-  'database_console:open',
-  'objectstore_console:open',
-  // Opening a cross-tenant impersonation session. System-org-only for the
-  // obvious reason — it views an organisation the holder is not a member of —
-  // and it is the ONE permission in this list that also has to clear a gate the
-  // permission system does not own: the target organisation's consent (its
-  // `org_impersonation:write` policy), plus aal2 and a strong step-up. The
-  // permission says who may ASK; the tenant still answers.
-  //
-  // It does NOT cover emergency access. `POST /:userId/breakglass` bypasses
-  // tenant consent and so stays on the superadmin flag alone, approved by a
-  // SECOND superadmin (four-eyes). A permission that could be delegated must not
-  // be able to walk past consent.
-  'impersonation:open',
-  // Paging is the vendor's own operational concern and grants NO tenant access
-  // — `isSystemOrgId` is a content-owner check, not a privilege gate — so a
-  // tenant role must never be able to carry it, and a tenant must never be able
-  // to make this deployment send a page.
-  'oncall:manage',
-  // The vendor's own operational tasks. Each one replaced a `requireSystemAdmin`
-  // gate, so the point of listing them here is the same as the point of adding
-  // them at all: a Role composed in the system org can carry exactly one job,
-  // and no Role in any tenant can carry it at all.
-  'support_cases:write',
-  'support_content:write',
-  'subscriptions:read',
-  'subscriptions:manage',
-  'orgs:manage',
-  'quotas:manage',
-  'plugin_queue:manage',
-  // The Toolchain console: THE platform default and canary move the
-  // build toolchain of every org that follows it, so no tenant may hold it.
-  'toolchain:operate',
-];
+export const SYSTEM_ORG_ONLY_PERMISSIONS: readonly Permission[] = permissionsScoped('system-org');
 
 /** Whether `permission` may be held only inside the system org. */
 export function isSystemOrgOnlyPermission(permission: string): boolean {
@@ -844,6 +828,26 @@ export const SUPPORT_LEAD_PERMISSIONS: readonly Permission[] = [
 ];
 
 /**
+ * Seed bundle for the built-in "Team Lead" Role — the person who reports UPWARD.
+ *
+ * Exists because the target user for stakeholder reports is a lead, not an admin,
+ * and granting `reports:write` only through the admin bundle would have forced
+ * every reporting lead to be an org admin (members:manage, roles:manage,
+ * org_settings:write, billing) to send their manager a weekly summary.
+ *
+ * Deliberately NOT included: `reports:rollup`. Rolling a report up over descendant
+ * teams is downward visibility across the org tree, which is a granted capability
+ * in this model, not something a team's own lead gets by default — a lead of a
+ * PARENT org is granted it explicitly. The Role grants the coarse `member` label
+ * and never sets `isSuperAdmin`.
+ */
+export const TEAM_LEAD_PERMISSIONS: readonly Permission[] = [
+  ...MEMBER_PERMISSIONS,
+  'reports:write',
+  'reports:publish',
+];
+
+/**
  * STARTING POINTS for a custom Role in a tenant org — templates, not Roles.
  *
  * THE GAP THEY FILL. An org seeds exactly TWO Roles — Member and Admin — and
@@ -898,7 +902,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     id: 'team-lead',
     name: 'Team Lead',
     description: 'Authors and shares stakeholder reports for a team, without org-admin access.',
-    permissions: [...MEMBER_PERMISSIONS, 'reports:write', 'reports:publish'],
+    permissions: TEAM_LEAD_PERMISSIONS,
   },
   {
     /**
@@ -1050,26 +1054,6 @@ export const PUBLISHER_VERIFIER_PERMISSIONS: readonly Permission[] = [
   'publishers:verify',
   'messages:read',
   'observability:read',
-];
-
-/**
- * Seed bundle for the built-in "Team Lead" Role — the person who reports UPWARD.
- *
- * Exists because the target user for stakeholder reports is a lead, not an admin,
- * and granting `reports:write` only through the admin bundle would have forced
- * every reporting lead to be an org admin (members:manage, roles:manage,
- * org_settings:write, billing) to send their manager a weekly summary.
- *
- * Deliberately NOT included: `reports:rollup`. Rolling a report up over descendant
- * teams is downward visibility across the org tree, which is a granted capability
- * in this model, not something a team's own lead gets by default — a lead of a
- * PARENT org is granted it explicitly. The Role grants the coarse `member` label
- * and never sets `isSuperAdmin`.
- */
-export const TEAM_LEAD_PERMISSIONS: readonly Permission[] = [
-  ...MEMBER_PERMISSIONS,
-  'reports:write',
-  'reports:publish',
 ];
 
 /**

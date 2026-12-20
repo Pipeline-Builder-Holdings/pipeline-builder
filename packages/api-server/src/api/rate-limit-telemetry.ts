@@ -65,8 +65,3 @@ export function rateLimitLogger(limiter: string): Logger {
 export function countRateLimitRejection(limiter: string): void {
   emitCounter('api_rate_limit_rejected_total', { limiter });
 }
-
-/** Test seam: forget the per-limiter log throttle. */
-export function __resetRateLimitTelemetryForTests(): void {
-  lastLogged.clear();
-}

@@ -6,7 +6,7 @@ import { Callout } from '@/components/ui/Callout';
 import { stackRemovalNotice } from '@/lib/pipeline-deploys';
 
 /** What the notice knows: a deleted row's `deployment`, or a live pipeline's registration + runner link. */
-export type StackNoticeSource =
+type StackNoticeSource =
   | { kind: 'deleted'; deployment: DeletedPipelineDeploymentDto }
   | {
     kind: 'live';

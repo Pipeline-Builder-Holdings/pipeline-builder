@@ -124,11 +124,6 @@ function invalidEventTimes(event: IngestEvent, nowMs: number): string | null {
   return null;
 }
 
-/**
- * The persisted row for one ingested event. This is the DURABLE persistence
- * boundary: every user/AWS-derived free-form string is scrubbed here, and
- * tenancy comes from the pipeline registry, never the caller's claimed org.
- */
 /** The synth refusal code the events Lambda attached (`detail.pbFailure.code`), if any. */
 function pbFailureCode(detail: Record<string, unknown> | undefined): string | null {
   const failure = detail?.pbFailure;
@@ -136,6 +131,11 @@ function pbFailureCode(detail: Record<string, unknown> | undefined): string | nu
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : null;
 }
 
+/**
+ * The persisted row for one ingested event. This is the DURABLE persistence
+ * boundary: every user/AWS-derived free-form string is scrubbed here, and
+ * tenancy comes from the pipeline registry, never the caller's claimed org.
+ */
 function toEventRow(
   event: IngestEvent,
   registry: { pipelineId: string; orgId: string },

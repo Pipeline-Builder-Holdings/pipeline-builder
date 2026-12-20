@@ -117,7 +117,7 @@ describe('OrgSwitcher — a row names the Roles, not the coarse role', () => {
 
 describe('OrgSwitcher — where a switch lands', () => {
   /** Swap the identity the way a real switch does: new org, new permissions. */
-  const switchTo = (user: MockUser) => jest.fn<AnyFn>(async () => { mockAuth.user = user; });
+  const switchTo = (user: MockUser) => jest.fn<AnyFn>(async () => { mockAuth.user = user; return user; });
 
   it('re-renders in place when the current page still resolves in the new org', async () => {
     router.asPath = '/dashboard/pipelines';

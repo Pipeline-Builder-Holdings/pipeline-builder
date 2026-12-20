@@ -50,4 +50,9 @@ describe('CopyTagModal target edits', () => {
     expect(screen.queryByRole('button', { name: /overwrite/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copy' })).toBeEnabled();
   });
+
+  it('never suggests a public/ repository: nobody may copy into one', () => {
+    const { container } = render(<CopyTagModal sourceRepo="acme/app" sourceRef="v1" knownRepos={['system/app', 'public/acme/lint']} onClose={jest.fn<AnyFn>()} onSuccess={jest.fn<AnyFn>()} />);
+    expect([...container.ownerDocument.querySelectorAll('#copy-target-suggestions option')].map((o) => o.getAttribute('value'))).toEqual(['system/app']);
+  });
 });

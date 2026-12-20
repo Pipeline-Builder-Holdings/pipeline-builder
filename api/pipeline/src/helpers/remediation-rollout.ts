@@ -75,7 +75,6 @@ import {
   managedToolchainRefName,
   PIPELINE_REMEDIATION_UPGRADE_STATES,
   PLUGIN_INTERNAL,
-  PluginFilterSchema,
   recordAudit,
   REMEDIATION_BATCH_SIZE,
   REMEDIATION_CANARY_RECENT_DAYS,
@@ -108,14 +107,14 @@ import {
   orgListingStates,
   runWithTenantContext,
   terminalStatusList,
-  withTenantTx,
-  type PluginFilter,
 } from '@pipeline-builder/pipeline-data';
 import { sql, type SQL } from 'drizzle-orm';
 import { recordPipelineResolution, resolveContractPlugin } from './plugin-contract-check.js';
 import { applyUpgradeToPipeline, redeployPipeline, type ApplyActor } from './plugin-upgrade-apply.js';
 import { applyPluginUpgrades, declaredVersionOf, type StepUpgrade } from './plugin-upgrades.js';
 import { effectiveRollout, readOrgRolloutSettings, remediationEnabled, settingsReader, type OrgRolloutSettings } from './remediation-settings.js';
+import { parseStepPluginFilter } from './step-plugin-filter.js';
+import { asSystem, rowsOf } from './system-sql.js';
 import { config } from '../config.js';
 import { runnerDeps, type RunnerDeps } from '../runners/deps.js';
 import { eligibleRunners } from '../runners/routing.js';
@@ -250,17 +249,6 @@ const MOVABLE_STATES = ['queued', 'skipped_runner'] as const satisfies readonly 
 const INSTALL_CHANGE_PENDING = 'install_change_pending';
 
 const stateList = (states: readonly PipelineRemediationUpgradeState[]): SQL => sql.join(states.map((s) => sql`${s}`), sql`, `);
-
-type Tx = Parameters<Parameters<typeof withTenantTx>[0]>[0];
-
-function rowsOf<T>(result: unknown): T[] {
-  return (Array.isArray(result) ? result : ((result as { rows?: unknown[] })?.rows ?? [])) as T[];
-}
-
-/** Every rollout read / write is cross-org (the rows name their orgs): sysadmin scope, explicit ids. */
-function asSystem<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
-  return runWithTenantContext({ isSuperAdmin: true }, () => withTenantTx(fn));
-}
 
 const toDate = (v: unknown): Date | null => (v === null || v === undefined ? null : v instanceof Date ? v : new Date(String(v)));
 
@@ -582,7 +570,8 @@ const CANCELLED_ERROR = 'cancelled';
 /** Why the rollout is paused, or null. */
 function pauseReason(rows: readonly UpgradeRow[]): RemediationRolloutPauseReason | null {
   if (rows.some((r) => r.state === 'rollback_blocked' && r.error === 'previous_version_deleted')) return 'rollback_target_deleted';
-  if (rows.some((r) => r.wave === 0 && r.state === 'rolled_back')) return 'canary_failed';
+  // A canary that failed stops the rollout whether or not it could be rolled back.
+  if (rows.some((r) => r.wave === 0 && (r.state === 'rolled_back' || r.state === 'rollback_blocked'))) return 'canary_failed';
   if (rows.filter((r) => r.state === 'rolled_back').length >= REMEDIATION_MAX_ROLLBACKS) return 'rollbacks';
   return null;
 }
@@ -606,7 +595,8 @@ function waveSettled(rows: readonly UpgradeRow[], index: number, runs: ReadonlyM
     return wave.every((r) => runs.get(r.id) === 'finished'
       || (r.movedAt !== null && now.getTime() - r.movedAt.getTime() > REMEDIATION_ROLLBACK_WINDOW_MS));
   }
-  return wave.every((r) => runs.get(r.id) !== 'pending');
+  // A row `runs` does not know moved after that snapshot: its run is not known to have started.
+  return wave.every((r) => (runs.get(r.id) ?? 'pending') !== 'pending');
 }
 
 /** The rollout summary derived from the rows (the shape the plugin service stores). */
@@ -703,6 +693,9 @@ function place(mode: PluginRemediationRollout, plan: MovePlan, isTeam: boolean, 
   // Teams only get proposals for pins in their own pipelines, and never move an
   // install they inherit (applied from the page once the root's install moved).
   if (isTeam && (plan.kind === 'step_pin' || inheritedInstall(plan.install, orgId))) return { state: 'proposed', mode: 'propose', error: null, requestChange: null };
+  // Its own steps are pinned now; the gated install it also depends on gets a
+  // change request (never moved here, so a change pending on it holds nothing).
+  if (plan.install?.gated) return { state: 'queued', mode, error: null, requestChange: plan.install };
   // The install it would move has another change pending: only this pipeline waits.
   if (plan.install?.pendingChange) return { state: 'waiting_change_request', mode, error: INSTALL_CHANGE_PENDING, requestChange: null };
   return { state: 'queued', mode, error: null, requestChange: null };
@@ -723,6 +716,8 @@ const REF_OF = (row: UpgradeRow): RemediationRef => ({
 export function createRolloutEngine(deps: RolloutDeps) {
   /** The last summary reported per remediation (this replica; a new leader re-reports once — the report is idempotent). */
   const lastReported = new Map<string, string>();
+  /** Remediations whose last report was not taken: reported again by the next tick, even with no row left to move. */
+  const unreported = new Set<string>();
 
   async function report(remediationId: string, rows: readonly UpgradeRow[], toVersion: string, force: boolean): Promise<void> {
     const now = deps.now();
@@ -730,7 +725,9 @@ export function createRolloutEngine(deps: RolloutDeps) {
     const events = recentEvents(rows, now);
     const key = JSON.stringify({ ...summary, updatedAt: null, events: events.length });
     if (!force && lastReported.get(remediationId) === key) return;
+    unreported.add(remediationId);
     const outcome = await deps.report(remediationId, { summary, events });
+    if (outcome !== 'failed') unreported.delete(remediationId);
     if (outcome === 'ok') lastReported.set(remediationId, key);
     if (outcome === 'unknown') {
       // The plugin service no longer knows the remediation: drop the rollout.
@@ -891,9 +888,11 @@ export function createRolloutEngine(deps: RolloutDeps) {
       return 'failed';
     }
     const state = movedState(result);
+    // Unguarded: the pipeline HAS moved, so a cancel or re-target that landed
+    // meanwhile must not hide it from the rollback watch.
     await patchRow(row.id, {
-      state, mode: 'apply', wave, movedAt: deps.now(), runRequestId: result.runRequestId, error: state === 'moved' ? (result.note ?? null) : `${REDEPLOY_FAILED}:1`,
-    }, from);
+      state, mode: 'apply', toVersion: row.toVersion, wave, movedAt: deps.now(), runRequestId: result.runRequestId, error: state === 'moved' ? (result.note ?? null) : `${REDEPLOY_FAILED}:1`,
+    });
     return state;
   }
 
@@ -937,7 +936,7 @@ export function createRolloutEngine(deps: RolloutDeps) {
     }
     const plan = await deps.plan(pipeline, row.rootOrgId, REF_OF(row));
     if (plan.install?.pendingChange) return 'waiting_change_request';
-    if (plan.kind === 'install_pin') {
+    if (plan.install && (plan.kind === 'install_pin' || !plan.install.gated)) {
       await patchRow(row.id, { state: 'dismissed', error: 'change_request_rejected' }, from);
       return 'dismissed';
     }
@@ -987,13 +986,25 @@ export function createRolloutEngine(deps: RolloutDeps) {
   async function tickOne(remediationId: string): Promise<RemediationRolloutSummary | null> {
     const now = deps.now();
     let rows = await loadRows(remediationId);
-    if (rows.length === 0) return null;
+    if (rows.length === 0) {
+      unreported.delete(remediationId); // purged: nothing left to report
+      return null;
+    }
+    // Read BEFORE the failure check: a run that ends between the two is judged
+    // by the next pass, never counted as a settled wave before its failure is seen.
+    const runs = await runStates(remediationId);
     let rolledBack = false;
+    // A pipeline whose rollback could not be attempted: retried by the next pass, and no wave starts until then.
+    let rollbackPending = false;
 
     for (const row of rows.filter((r) => r.state === 'moved' && r.movedAt && now.getTime() - r.movedAt.getTime() <= REMEDIATION_ROLLBACK_WINDOW_MS)) {
-      if (await failedOnNewVersion(row)) {
+      try {
+        if (!await failedOnNewVersion(row)) continue;
         await rollbackOne(row);
         rolledBack = true;
+      } catch (err) {
+        rollbackPending = true;
+        logger.warn('Remediation rollback failed', { remediationId, pipelineId: row.pipelineId, error: errorMessage(err) });
       }
     }
     if (rolledBack) rows = await loadRows(remediationId);
@@ -1023,9 +1034,8 @@ export function createRolloutEngine(deps: RolloutDeps) {
     if (changed) rows = await loadRows(remediationId);
 
     const toVersion = rows.find((r) => r.state === 'queued')?.toVersion ?? rows[rows.length - 1]!.toVersion;
-    const runs = await runStates(remediationId);
     const summary = summarize(rows, toVersion, runs, now);
-    const blocked = summary.status === 'paused' || summary.status === 'cancelled';
+    const blocked = rollbackPending || summary.status === 'paused' || summary.status === 'cancelled';
     const wave = currentWave(rows);
     if (!blocked && (wave < 0 || waveSettled(rows, wave, runs, now))) {
       const retryBefore = now.getTime() - config.remediation.rollout.runnerRetryMs;
@@ -1062,7 +1072,9 @@ export function createRolloutEngine(deps: RolloutDeps) {
 
   /** One pass over every active remediation (the worker's tick). */
   async function tick(): Promise<void> {
-    for (const id of await activeRemediationIds(deps.now())) {
+    const active = new Set(await activeRemediationIds(deps.now()));
+    for (const id of lastReported.keys()) if (!active.has(id)) lastReported.delete(id);
+    for (const id of new Set([...active, ...unreported])) {
       try {
         await tickOne(id);
       } catch (err) {
@@ -1090,8 +1102,8 @@ export function createRolloutEngine(deps: RolloutDeps) {
     if (result.ok) {
       const state = movedState(result);
       await patchRow(row.id, {
-        state, mode: 'propose', movedAt: deps.now(), runRequestId: result.runRequestId, error: state === 'moved' ? (result.note ?? null) : `${REDEPLOY_FAILED}:1`,
-      }, ['proposed']);
+        state, mode: 'propose', toVersion: row.toVersion, movedAt: deps.now(), runRequestId: result.runRequestId, error: state === 'moved' ? (result.note ?? null) : `${REDEPLOY_FAILED}:1`,
+      });
     }
     return result;
   }
@@ -1138,9 +1150,9 @@ export async function planMove(pipeline: Pick<RolloutPipeline, 'orgId' | 'props'
   let admitted = false;
   for (const step of collectPluginSteps(pipeline.props)) {
     if (managedToolchainRefName(step)) continue;
-    const parsed = PluginFilterSchema.safeParse(pluginLookupFilter(step));
-    if (!parsed.success) continue;
-    const resolution = await resolveContractPlugin(parsed.data as Partial<PluginFilter>, pipeline.orgId, parentOrgId);
+    const filter = parseStepPluginFilter(pluginLookupFilter(step));
+    if (!filter) continue;
+    const resolution = await resolveContractPlugin(filter, pipeline.orgId, parentOrgId);
     if (!resolution || !('plugin' in resolution)) continue;
     const p = resolution.plugin;
     if (p.name !== ref.plugin || (p.publisher ?? null) !== ref.publisher) continue;

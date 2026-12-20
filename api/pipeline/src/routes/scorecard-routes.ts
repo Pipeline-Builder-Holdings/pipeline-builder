@@ -15,12 +15,11 @@ import {
   errorMessage,
   requirePermission,
   toComplianceAttributes,
-  clampRetentionDays,
   parseDateRange,
   parseReportTimezone,
   parseWeekStart,
-  RETENTION_MAX_DAYS,
-  RETENTION_UNLIMITED,
+  orgRetentionWindowFromSettings,
+  retentionOrgIdFor,
 } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { reportingService, viewerCacheSegment } from '@pipeline-builder/pipeline-data';
@@ -99,32 +98,6 @@ const issuesOf = (e: z.ZodError) => e.issues.map((i) => `${i.path.join('.')}: ${
 /** The reporting-settings fields the scorecard reads (incident window + DORA retention). */
 type ScorecardSettings = Awaited<ReturnType<typeof reportingService.getReportingSettings>>;
 
-/**
- * The org whose DORA retention governs the request: the account ROOT (billing
- * syncs retention onto the root only), unless a sysadmin is acting on another
- * org. Mirrors reporting's `retentionOrgIdFor`, so the scorecard and `/dora`
- * floor the same window.
- */
-function retentionOrgIdFor(
-  req: { user?: { isSuperAdmin?: boolean; organizationId?: string; rootOrganizationId?: string } },
-  orgId: string,
-): string {
-  const user = req.user;
-  if (!user || user.isSuperAdmin === true || user.organizationId !== orgId) return orgId;
-  return user.rootOrganizationId ?? orgId;
-}
-
-/**
- * The org's DORA retention window: the widest `[from,to]` (ms) and the earliest
- * `from` (epoch ms, 0 = unlimited). The same arithmetic as reporting's
- * `orgRetentionWindowFromSettings(settings, 'dora')`.
- */
-function doraRetentionWindow(s: ScorecardSettings, now: number): { maxRangeMs: number; minFromMs: number } {
-  const eff = s.doraRetentionDays ?? s.defaultDoraRetentionDays;
-  const days = eff === RETENTION_UNLIMITED ? RETENTION_MAX_DAYS : clampRetentionDays(eff);
-  return { maxRangeMs: days * DAY_MS, minFromMs: eff === RETENTION_UNLIMITED ? 0 : Math.max(0, now - eff * DAY_MS) };
-}
-
 /** A resolved scoring window, or the 400 to send. */
 type ScoringWindow = { from: Date; to: Date; explicit: boolean };
 
@@ -139,7 +112,7 @@ function parseScoringWindow(query: Record<string, unknown>, settings: ScorecardS
   const tz = parseReportTimezone(query);
   if (typeof tz !== 'string') return tz;
   const explicit = query.from !== undefined || query.to !== undefined;
-  const win = doraRetentionWindow(settings, now);
+  const win = orgRetentionWindowFromSettings(settings, 'dora', now);
   if (!explicit) {
     return { from: new Date(Math.max(now - SCORECARD_DEFAULT_DAYS * DAY_MS, win.minFromMs)), to: new Date(now), explicit };
   }
@@ -153,7 +126,7 @@ function parseScoringWindow(query: Record<string, unknown>, settings: ScorecardS
 }
 
 /** Minimal shape the scorecard compute needs off a pipeline record. */
-interface ScorablePipeline { id: string; name?: string; [k: string]: unknown }
+interface ScorablePipeline { id: string; pipelineName?: string; [k: string]: unknown }
 
 /**
  * Compute one pipeline's maturity scorecard: per-pipeline DORA (in-process) blended
@@ -314,7 +287,7 @@ async function computeRollup(
   const scored = await runConcurrent(pipelines, ORG_SCORECARD_CONCURRENCY, async (p) => {
     try {
       const card = await computeScorecard(p, orgId, from, to, incidentWindowHours, warn, security.get(p.id));
-      return { ...card, name: p.name };
+      return { ...card, name: p.pipelineName };
     } catch (err) {
       // Logged per pipeline WITH its id: the roll-up stays up, and the id is
       // what an operator needs to find the underlying failure.
@@ -322,7 +295,7 @@ async function computeRollup(
       log('WARN', 'Scorecard compute failed for pipeline; excluding it from the roll-up', {
         pipelineId: p.id, error: errorMessage(err),
       });
-      return { ...unavailableScorecard(p.id, to.toISOString()), name: p.name };
+      return { ...unavailableScorecard(p.id, to.toISOString()), name: p.pipelineName };
     }
   });
 
@@ -379,7 +352,7 @@ async function computeOrgHistory(
   const rows: Array<{ pipelineId: string; name?: string; points: HistoryPoint[] }> = [];
   for (const [i, p] of pipelines.entries()) {
     const points = await scoreWindows(p, orgId, windows, incidentWindowHours, compliance[i], security.get(p.id) ?? NO_SECURITY_SIGNAL, log);
-    rows.push({ pipelineId: p.id, name: p.name, points });
+    rows.push({ pipelineId: p.id, name: p.pipelineName, points });
   }
   const summary = windows.map((w, i) => {
     const avg = averageScore(rows.map((r) => r.points[i].score));
@@ -467,7 +440,7 @@ export function createScorecardRoutes(): Router {
     const settings = await reportingService.getReportingSettings(orgId, retentionOrgIdFor(req, orgId));
     const now = new Date();
     const windows = scorecardWindows(now, history.interval, history.periods, {
-      tz: history.tz, weekStart: history.weekStart, minFromMs: doraRetentionWindow(settings, now.getTime()).minFromMs,
+      tz: history.tz, weekStart: history.weekStart, minFromMs: orgRetentionWindowFromSettings(settings, 'dora', now.getTime()).minFromMs,
     });
     const warn = (msg: string, meta?: Record<string, unknown>) => ctx.log('WARN', msg, meta);
     const row = pipeline as ScorablePipeline;
@@ -531,7 +504,7 @@ export function createScorecardRoutes(): Router {
     const settings = await reportingService.getReportingSettings(orgId, retentionOrgIdFor(req, orgId));
     const now = new Date();
     const windows = scorecardWindows(now, history.interval, history.periods, {
-      tz: history.tz, weekStart: history.weekStart, minFromMs: doraRetentionWindow(settings, now.getTime()).minFromMs,
+      tz: history.tz, weekStart: history.weekStart, minFromMs: orgRetentionWindowFromSettings(settings, 'dora', now.getTime()).minFromMs,
     });
     const cacheKey = `${rollupKey(orgId, query.data)}:h:${history.interval}:${history.periods}:${history.tz}:${history.weekStart}`;
     const result = await rollupCache.getOrSet(cacheKey, () => computeOrgHistory(

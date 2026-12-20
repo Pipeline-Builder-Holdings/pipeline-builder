@@ -8,7 +8,7 @@
  * Verified, advisories, submissions and the system-org moderation actions.
  */
 
-import { ConflictError, createLogger, ErrorCode, errorMessage, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
+import { ConflictError, createLogger, ErrorCode, errorMessage, SYSTEM_ORG_ID, type PublishRequestKind } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
 import { Config, pluginImageRepository } from '@pipeline-builder/pipeline-core';
 import { type PluginListing, type PluginListingVersion, type PluginPublishRequest, type Publisher } from '@pipeline-builder/pipeline-data';
@@ -23,11 +23,11 @@ import { effectiveMetadata, listingColumns, type RequestMetadata } from './metad
 import { notifyModerationAction, notifyTransferUpdate } from './notify.js';
 import { versionGates, specSnapshot } from './policy.js';
 import { handleRefusal, listingsQuotaOrThrow } from './publishers.js';
-import { invalidateVerifyCache, publishImage, retagImage, yankImage } from './registry.js';
+import { dropTrustCache, publishImage, retagImage, yankImage } from './registry.js';
 import { enqueueResign, kickResignJobs, signedAs, trustFor } from './resign.js';
 import { atomically, listings, plugins, publishers, recomputeLatest, refreshPipelinesLatest, requests, versions, type PluginRow } from './store.js';
 import { linkClaimedSubmissions, publishSubmission } from './submission-moderation.js';
-import { isActiveListing } from './util.js';
+import { isActiveListing, payloadOf } from './util.js';
 import { assertVerifiedEligible, checkVerifiedEligibility } from './verified-eligibility.js';
 import { resolveBaseImageCreatedAt } from '../../helpers/base-image.js';
 import { assertListable } from '../../helpers/managed-toolchain.js';
@@ -37,7 +37,6 @@ import { keepListingSource } from '../plugin-sources.js';
 const logger = createLogger('ecosystem-execute');
 
 type Req = PluginPublishRequest;
-const payloadOf = (r: Req) => (r.payload ?? {}) as Record<string, unknown>;
 
 // -----------------------------------------------------------------------------
 // Execution per kind
@@ -251,10 +250,7 @@ export async function yankListedVersion(
       incCounter('ecosystem_registry_yank_failed_total', {});
       logger.warn('public/* tag removal failed (the version is yanked in the catalog regardless)', { version, error: errorMessage(err) });
     });
-    await invalidateVerifyCache({ imageRepository: v.imageRepository, digest: v.imageDigest }).catch((err) => {
-      incCounter('ecosystem_trust_cache_invalidate_failed_total', {});
-      logger.warn('Trust-cache invalidation failed (positive-only cache, 60s TTL — it expires on its own)', { error: errorMessage(err) });
-    });
+    await dropTrustCache({ imageRepository: v.imageRepository, digest: v.imageDigest });
   }
   ecosystemAudit({ action: 'plugin.version.yank', actor, affectedOrgId: publisher.ownerOrgId, targetType: 'plugin-listing-version', targetId: v.id, details: { listing: `${publisher.handle}/${listing.name}`, version, reason: reason.slice(0, 200) } });
   if (opts.notify === false) return yanked;
@@ -356,10 +352,14 @@ async function executeClaim({ r, publisher, actor, payload }: Execution): Promis
   const claimed = await listings.byId(target.listingId ?? '');
   if (!claimed) throw new EcosystemError(ErrorCode.NOT_FOUND, 'The claimed listing no longer exists.');
   if (await listings.byName(publisher.id, claimed.name)) throw new ConflictError(`${publisher.handle} already has a listing named ${claimed.name}.`);
+  // Only a community listing can be claimed, and it may have stopped being one
+  // since the request was made: a rival claim approved first (or a transfer)
+  // gave it an owner, and this approval must not take it from them.
   const from = await publishers.byId(claimed.publisherId);
+  if (!from || from.ownerOrgId !== null) throw new ConflictError(`${claimed.name} belongs to another publisher now; it can no longer be claimed.`);
   await atomically(async () => {
     await listings.update(claimed.id, { publisherId: publisher.id });
-    await enqueueResign('listing', claimed.id, 'claim', actor, from ? signedAs(from) : null);
+    await enqueueResign('listing', claimed.id, 'claim', actor, signedAs(from));
   });
   ecosystemAudit({ action: 'publisher.transfer.approve', actor, affectedOrgId: publisher.ownerOrgId, targetType: 'plugin-listing', targetId: claimed.id, details: { claim: true, listing: claimed.name, to: publisher.handle } });
   // The claimer's verified email submitted it → link those submissions (N5).
@@ -395,33 +395,37 @@ async function executeVerify({ publisher, actor }: Execution): Promise<void> {
   ecosystemAudit({ action: 'publisher.verify.approve', actor, affectedOrgId: publisher.ownerOrgId, targetType: 'publisher', targetId: publisher.id, details: {} });
 }
 
-/** How each request kind executes once approved. */
-const EXECUTORS: Record<string, (e: Execution) => Promise<void>> = {
-  new_listing: (e) => publishVersion(e.r, e.publisher, e.actor),
-  new_version: (e) => publishVersion(e.r, e.publisher, e.actor),
-  listing_update: executeListingUpdate,
-  yank: async (e) => {
-    await yankListedVersion(needListing(e), e.publisher, e.r.version!, (e.payload.reason as string | undefined) ?? e.r.reason ?? 'yank requested by the publisher', e.actor);
+/**
+ * How each request kind executes once approved. `resigns`: executing it may
+ * queue a re-sign job (tier, handle, owner, suspension), which is then started.
+ */
+const EXECUTORS = {
+  new_listing: { run: (e) => publishVersion(e.r, e.publisher, e.actor) },
+  new_version: { run: (e) => publishVersion(e.r, e.publisher, e.actor) },
+  listing_update: { run: executeListingUpdate },
+  yank: {
+    run: async (e) => {
+      await yankListedVersion(needListing(e), e.publisher, e.r.version!, (e.payload.reason as string | undefined) ?? e.r.reason ?? 'yank requested by the publisher', e.actor);
+    },
   },
-  unpause: executeUnpause,
-  transfer: executeTransfer,
-  claim: executeClaim,
-  profile_change: executeProfileChange,
-  verify: executeVerify,
-  moderation: (e) => executeModeration(e.r, e.publisher, e.listing, e.actor),
+  unpause: { run: executeUnpause },
+  transfer: { run: executeTransfer, resigns: true },
+  claim: { run: executeClaim, resigns: true },
+  profile_change: { run: executeProfileChange, resigns: true },
+  verify: { run: executeVerify, resigns: true },
+  moderation: { run: (e) => executeModeration(e.r, e.publisher, e.listing, e.actor), resigns: true },
   // Only the system org publishes an advisory: by approving its request.
-  advisory: async (e) => { await publishAdvisory(e.r, e.publisher, e.actor); },
+  advisory: { run: async (e) => { await publishAdvisory(e.r, e.publisher, e.actor); } },
   // An anonymous submission: publish the quarantined digest to public/community/*.
-  submission: (e) => publishSubmission(e.r, e.publisher, e.actor),
-};
+  submission: { run: (e) => publishSubmission(e.r, e.publisher, e.actor) },
+} as const satisfies Record<PublishRequestKind, { run: (e: Execution) => Promise<void>; resigns?: true }>;
 
 /**
  * Carry out an approved request. Throws on a refusal; the caller rolls the
  * status back. `human` marks a manager's decision (closes the bootstrap window).
  */
 export async function execute(r: Req, publisher: Publisher, actor: string, opts: { human: boolean }): Promise<void> {
-  const executor = Object.hasOwn(EXECUTORS, r.kind) ? EXECUTORS[r.kind] : undefined;
-  if (!executor) throw new EcosystemError(ErrorCode.VALIDATION_ERROR, `${r.kind} requests are not decided here.`);
+  const executor: { run: (e: Execution) => Promise<void>; resigns?: true } = EXECUTORS[r.kind];
   const listing = r.listingId ? await listings.byId(r.listingId) : null;
   // Every listing-scoped request is made by (or, for a system-side one, filed
   // against) the listing's publisher at the time. A transfer or claim that
@@ -430,15 +434,12 @@ export async function execute(r: Req, publisher: Publisher, actor: string, opts:
   if (listing && listing.publisherId !== publisher.id) {
     throw new ConflictError(`${listing.name} moved to another publisher after this request was made; it can no longer be executed.`);
   }
-  await executor({ r, publisher, listing, actor, payload: payloadOf(r) });
+  await executor.run({ r, publisher, listing, actor, payload: payloadOf(r) });
   if (opts.human) await closeBootstrap('first_reviewed_decision', actor);
   // A decision that queued a re-sign (tier, handle, owner, suspension) starts it
   // now — the job committed with the change above.
-  if (RESIGNING_KINDS.has(r.kind)) kickResignJobs();
+  if (executor.resigns) kickResignJobs();
 }
-
-/** Request kinds whose execution may queue a re-sign job. */
-const RESIGNING_KINDS = new Set(['transfer', 'claim', 'profile_change', 'verify', 'moderation']);
 
 /** Lift a suspension: its images are signed `unverified` (trustFor while suspended) and accepted until re-signed. */
 async function unsuspendPublisher(publisher: Publisher, actor: string): Promise<void> {
@@ -474,10 +475,7 @@ async function unyankVersion(r: Req, publisher: Publisher, listing: PluginListin
         incCounter('ecosystem_registry_retag_failed_total', {});
         logger.warn('Re-tagging the unyanked version failed; pinned digests still pull', { error: errorMessage(err) });
       });
-    await invalidateVerifyCache({ imageRepository: v.imageRepository, digest: v.imageDigest }).catch((err) => {
-      incCounter('ecosystem_trust_cache_invalidate_failed_total', {});
-      logger.warn('Trust-cache invalidation failed (positive-only cache, 60s TTL — it expires on its own)', { error: errorMessage(err) });
-    });
+    await dropTrustCache({ imageRepository: v.imageRepository, digest: v.imageDigest });
   }
   const latest = await atomically(async () => {
     await versions.update(v.id, { yankedAt: null, yankReason: null });

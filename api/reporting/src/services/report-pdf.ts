@@ -324,6 +324,12 @@ export async function renderPdf(html: string, opts: { source: 'member' | 'share_
   let timer: NodeJS.Timeout | null = null;
   // This render's own Chromium profile (see chromiumArgs), removed once its browser is gone.
   let profileDir: string | null = null;
+  const removeProfile = async (): Promise<void> => {
+    if (!profileDir) return;
+    await rm(profileDir, { recursive: true, force: true }).catch((err: unknown) => {
+      logger.warn('Could not remove a render profile directory', { error: errorMessage(err) });
+    });
+  };
   try {
     const budget = timeoutMs();
     // One deadline for the WHOLE render — launch, layout and print together. Per-step
@@ -335,7 +341,11 @@ export async function renderPdf(html: string, opts: { source: 'member' | 'share_
     const work = (async (): Promise<Buffer> => {
       await mkdir(scratchDir(), { recursive: true });
       profileDir = await mkdtemp(join(scratchDir(), 'render-'));
-      if (finished) throw new Error('render abandoned after its deadline');
+      if (finished) {
+        // The `finally` below ran before this directory existed.
+        await removeProfile();
+        throw new Error('render abandoned after its deadline');
+      }
       launching = (launcher ?? defaultLauncher)({ executablePath: chromiumPath(), args: chromiumArgs(profileDir) });
       const launched = await launching;
       if (finished) throw new Error('render abandoned after its deadline');
@@ -397,13 +407,6 @@ export async function renderPdf(html: string, opts: { source: 'member' | 'share_
   } finally {
     finished = true;
     if (timer) clearTimeout(timer);
-    const dir = profileDir as string | null;
-    const removeProfile = async (): Promise<void> => {
-      if (!dir) return;
-      await rm(dir, { recursive: true, force: true }).catch((err: unknown) => {
-        logger.warn('Could not remove a render profile directory', { error: errorMessage(err) });
-      });
-    };
     if (browser) {
       await destroy(browser);
       await removeProfile();

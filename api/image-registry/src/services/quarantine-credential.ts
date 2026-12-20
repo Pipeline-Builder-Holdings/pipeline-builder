@@ -18,6 +18,7 @@
 import { createPublicKey, randomUUID } from 'crypto';
 import { QUARANTINE_SUBMISSION_ID_RE } from '@pipeline-builder/api-core';
 import jwt from 'jsonwebtoken';
+import { certificateBlocks } from './certificate-pem.js';
 import { tunables } from '../config/tunables.js';
 
 /** The signing config, loaded on first use (the route module that mints must not need it at import). */
@@ -58,9 +59,8 @@ export async function mintQuarantineCredential(submissionId: string, ttlSeconds:
 
 /** Every certificate in the (possibly two-cert, mid-rotation) signing bundle. */
 function verificationKeys(certificatePem: string): string[] {
-  const blocks = certificatePem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? [];
   const keys: string[] = [];
-  for (const pem of blocks) {
+  for (const pem of certificateBlocks(certificatePem)) {
     try {
       keys.push(createPublicKey(pem).export({ format: 'pem', type: 'spki' }).toString());
     } catch {

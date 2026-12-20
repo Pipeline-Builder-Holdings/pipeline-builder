@@ -31,7 +31,6 @@ describe('autoRemovalProtection', () => {
     [{ isActive: false, deletedAt: null, otherLiveVersions: 1 }, null],
   ] as const)('%j → %s', (facts, want) => {
     expect(ar.autoRemovalProtection(facts)).toBe(want);
-    expect(ar.isProtectedFromAutoRemoval(facts)).toBe(want !== null);
   });
 
   it('counts a skip with a bounded reason', async () => {

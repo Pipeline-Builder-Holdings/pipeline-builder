@@ -20,8 +20,6 @@ export interface JobBuild {
   phases?: Array<{ phaseType?: string; phaseStatus?: string }>;
 }
 
-/** An AWS SDK error's `name`, or ''. */
-export const errName = (err: unknown): string => String((err as { name?: string })?.name ?? '');
 /** A build's environment variable, as started. */
 export const envOf = (b: JobBuild, name: string): string | undefined => b.environment?.environmentVariables?.find((v) => v.name === name)?.value;
 /** A variable the build exported. */

@@ -3,6 +3,7 @@
 
 import { createLogger, errorMessage, type NotificationMessage } from '@pipeline-builder/api-core';
 import { isBatchedDigestMode } from './compliance-vocabulary.js';
+import { noticeBody } from './notice-body.js';
 import {
   getNotificationChannel,
   type ChannelTarget,
@@ -64,15 +65,13 @@ function buildNotification(
   violations: Violation[],
 ): NotificationMessage {
   const k = NOTIFICATION_KINDS[kind];
-  const summary = violations
-    .map((v) => `- ${v.ruleName}: ${v.message} (${v.severity})`)
-    .join('\n');
+  const items = violations.map((v) => `- ${v.ruleName}: ${v.message} (${v.severity})`);
   return {
     recipientOrgId: orgId,
     messageType: 'conversation',
     priority: k.priority,
     subject: k.subject(target, entityName),
-    body: `${k.lead(target)}\n\n**Entity:** ${entityName}\n**${k.itemsHeading}:**\n${summary}`,
+    body: noticeBody(`${k.lead(target)}\n\n**Entity:** ${entityName}\n**${k.itemsHeading}:**\n`, items),
     payload: {
       event: k.event,
       orgId,

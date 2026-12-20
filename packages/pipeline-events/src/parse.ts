@@ -228,15 +228,6 @@ function envelopeProblem(event: { source?: unknown; region?: unknown; account?: 
 
 /** Parse + resolve one record to a reportable event, or null to skip it. */
 export async function parseRecord(record: SQSRecord): Promise<ParsedEvent | null> {
-  let event: {
-    'id'?: string;
-    'detail-type': string;
-    'source': string;
-    'detail': Record<string, unknown>;
-    'time': string;
-    'region': string;
-    'account': string;
-  };
   // A malformed body is a dead message (retrying won't help) — log + skip it so
   // it can't fail the whole batch. Resolution errors below (e.g. AccessDenied)
   // are NOT caught here: those are transient/infra and must propagate to retry.
@@ -256,7 +247,15 @@ export async function parseRecord(record: SQSRecord): Promise<ParsedEvent | null
     log.warn('Skipping SQS record that is not an EventBridge event (no string detail-type)', { messageId: record.messageId });
     return null;
   }
-  event = parsed as typeof event;
+  const event = parsed as {
+    'id'?: string;
+    'detail-type': string;
+    'source': string;
+    'detail': Record<string, unknown>;
+    'time': string;
+    'region': string;
+    'account': string;
+  };
   const rawDetail = (parsed as { detail?: unknown }).detail;
   if (rawDetail !== undefined && (rawDetail === null || typeof rawDetail !== 'object' || Array.isArray(rawDetail))) {
     log.warn('Skipping SQS record whose event detail is not an object', { messageId: record.messageId });
@@ -336,23 +335,18 @@ export async function parseRecord(record: SQSRecord): Promise<ParsedEvent | null
   // ABANDONED one ran too): an in-progress event has no duration to pair it
   // with, so reading it there would spend an AWS call to learn nothing.
   // Best-effort — null forwards without the field.
-  let computeType: string | undefined;
-  let buildPhases: BuildPhases | undefined;
-  if (eventType === 'ACTION' && TERMINAL_STATES.has(state)) {
-    const cbId = codeBuildIdOf(detail);
-    const facts = cbId ? await readBuildCompute(event.region, cbId) : null;
-    computeType = facts?.computeType ?? undefined;
-    buildPhases = facts?.phases ?? undefined;
-  }
+  const buildId = eventType === 'ACTION' && TERMINAL_STATES.has(state) ? codeBuildIdOf(detail) : null;
+  const facts = buildId ? await readBuildCompute(event.region, buildId) : null;
+  const computeType = facts?.computeType ?? undefined;
+  const buildPhases = facts?.phases ?? undefined;
 
   // A failed CodeBuild action may have printed a structured reason (the synth's
   // `PB_SYNTH_FAILURE` line — a refused plugin, with its code). CodeBuild's
   // summary never carries the build output, so read it from the build's log and
   // promote it: the code + message become the failure reason, the per-plugin
   // list rides in `detail.pbFailure`. Best-effort (see failure-reason.ts).
-  if (eventType === 'ACTION' && state === 'FAILED') {
-    const buildId = codeBuildIdOf(detail);
-    const failure = buildId ? await readSynthFailure(event.region, buildId) : null;
+  if (buildId && state === 'FAILED') {
+    const failure = await readSynthFailure(event.region, buildId);
     if (failure) {
       detail.pbFailure = failure;
       // The ingest bounds `detail` at 8 KB serialized; keep the codes, drop the

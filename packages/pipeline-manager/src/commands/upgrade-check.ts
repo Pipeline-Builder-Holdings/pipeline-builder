@@ -32,7 +32,7 @@ import {
   type RunnerUpgradeResultCode, type RunnerUpgradeStage,
 } from '@pipeline-builder/api-core/pipeline-runners';
 import { Command } from 'commander';
-import { awsEnabledRegions, listRegionRunnerStacks, scanRegionStacks } from './setup-account.js';
+import { awsEnabledRegions, listRegionRunnerStacks, scanRegionStacks, stackParameters } from './setup-account-deps.js';
 import { auditLog } from '../utils/audit-log.js';
 import { applyAwsProfile, resolveDeployRegion } from '../utils/aws-env.js';
 import { createAuthenticatedClientAsync, printCommandHeader, printSslWarning, withProfileOption, withSslOptions } from '../utils/command-utils.js';
@@ -167,15 +167,15 @@ export async function upgradeCheckFlow(
 
 // ─── Real dependencies ───────────────────────────────────────────────────────
 
-function execAws(args: string[], profile: string | undefined): Promise<string> {
+/** `aws` with this process's credentials (applyAwsProfile settled them: no `--profile`, see realAwsDeps). */
+function execAws(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('aws', [...args, ...(profile ? ['--profile', profile] : [])], { encoding: 'utf-8', maxBuffer: 16 * 1024 * 1024 },
+    execFile('aws', args, { encoding: 'utf-8', maxBuffer: 16 * 1024 * 1024 },
       (err, out, errOut) => (err ? reject(new Error(String(errOut || err.message).trim())) : resolve(out)));
   });
 }
 
 function realDeps(options: Record<string, any>): UpgradeCheckDeps {
-  const profile = options.profile as string | undefined;
   return {
     async resolveRunnerId(account) {
       if (UUID_RE.test(account)) return account.toLowerCase();
@@ -196,13 +196,13 @@ function realDeps(options: Record<string, any>): UpgradeCheckDeps {
       try {
         const s = (await new CloudFormationClient({ region }).send(new DescribeStacksCommand({ StackName: name }))).Stacks?.[0];
         if (s && s.StackStatus !== 'DELETE_COMPLETE') {
-          return { stackName: name, region, parameters: Object.fromEntries((s.Parameters ?? []).map((p) => [p.ParameterKey ?? '', p.ParameterValue ?? ''])) };
+          return { stackName: name, region, parameters: stackParameters(s) };
         }
       } catch (err) {
         if (!/does not exist/i.test((err as Error)?.message ?? '')) throw err;
       }
       // Not in that region: like setup-account, look through every enabled region of the account.
-      const regions = (await awsEnabledRegions(region, profile)).filter((r) => r !== region);
+      const regions = (await awsEnabledRegions(region)).filter((r) => r !== region);
       const stacks = await scanRegionStacks(regions, [], listRegionRunnerStacks, (m) => printWarning(m));
       const found = stacks.find((s) => s.runnerId === runnerId);
       return found ? { stackName: found.stackName, region: found.region, parameters: found.parameters ?? {} } : undefined;
@@ -234,7 +234,7 @@ function realDeps(options: Record<string, any>): UpgradeCheckDeps {
     },
     async logTail({ group, stream, region, limit }) {
       const out = await execAws(['logs', 'get-log-events', '--log-group-name', group, '--log-stream-name', stream, '--limit', String(limit),
-        '--query', 'events[].message', '--output', 'json', '--region', region], profile);
+        '--query', 'events[].message', '--output', 'json', '--region', region]);
       const messages: unknown = JSON.parse(out);
       return Array.isArray(messages) ? messages.map((m) => String(m).replace(/\n$/, '')) : [];
     },

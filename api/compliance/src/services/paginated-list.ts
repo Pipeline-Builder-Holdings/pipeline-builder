@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { drizzleCount, withTenantTx } from '@pipeline-builder/pipeline-data';
-import { sql, type SQL } from 'drizzle-orm';
-import type { PgTable } from 'drizzle-orm/pg-core';
+import { asc, sql, type SQL } from 'drizzle-orm';
+import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core';
 
 /**
  * Shared count-then-page boilerplate for the compliance services' `list`
@@ -13,6 +13,10 @@ import type { PgTable } from 'drizzle-orm/pg-core';
  * snapshot. Replaces ~5 hand-rolled copies of the same
  * `[countResult] = select(count)…` + `select().limit().offset()` pair.
  *
+ * `id` breaks `orderBy` ties, so offset paging is total: rows written together
+ * (a bulk exemption request shares one `created_at`) could otherwise repeat on
+ * one page and be missing from the next.
+ *
  * Rows are returned cast to `Row` (the caller supplies the type and keys the
  * result as it likes) because a generic `PgTable` can't narrow Drizzle's
  * select-all result — the same reason `pipeline-data`'s `drizzleRows`/
@@ -20,7 +24,7 @@ import type { PgTable } from 'drizzle-orm/pg-core';
  * lists keep their bespoke queries.
  */
 export async function paginatedList<Row = Record<string, unknown>>(
-  table: PgTable,
+  table: PgTable & { id: AnyPgColumn },
   where: SQL | undefined,
   orderBy: SQL,
   limit: number,
@@ -37,7 +41,7 @@ export async function paginatedList<Row = Record<string, unknown>>(
       .select()
       .from(table)
       .where(where)
-      .orderBy(orderBy)
+      .orderBy(orderBy, asc(table.id))
       .limit(limit)
       .offset(offset);
 

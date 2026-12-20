@@ -5,7 +5,8 @@ import type { DoraLevel } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { WeekStart } from '@pipeline-builder/api-core/report-catalog';
 import type { ApiCore } from '../core';
 import { buildQuery, type ProposedByOptions } from '../util';
-import type { ApiResponse } from '@/types';
+import type { ApiResponse, ExecutionCountRow, PageInfo } from '@/types';
+import type { SuccessRatePoint } from './reporting-benchmark';
 
 /**
  * DORA performance band for a metric (elite → low) — api-core's `DORA_LEVELS` —
@@ -115,6 +116,14 @@ export type ReportBucketParams = {
   tz?: string;
   weekStart?: WeekStart;
 };
+
+/** The query every windowed, bucketed report read takes (the Flow, Delivery and Security tabs). */
+export type ReportWindowParams = {
+  from?: string;
+  to?: string;
+  interval?: 'day' | 'week' | 'month';
+  includeDescendants?: boolean;
+} & ReportBucketParams;
 
 /** One deploy execution row for the DORA deploy list (mark failed/restored). */
 export interface DeploymentRow {
@@ -325,17 +334,17 @@ export function reportingApi(core: ApiCore) {
 
     /** Pipeline execution count per pipeline with status breakdown. */
     getExecutionCount: async (params?: { from?: string; to?: string; includeDescendants?: boolean }, opts?: { signal?: AbortSignal }) => {
-      return core.request<ApiResponse<{ pipelines: Array<{ id: string; project: string; organization: string; pipeline_name: string | null; total: number; succeeded: number; failed: number; canceled: number; first_execution: string | null; last_execution: string | null }> }>>(`/api/reports/execution/count${buildQuery(params)}`, { signal: opts?.signal });
+      return core.request<ApiResponse<{ pipelines: ExecutionCountRow[] }>>(`/api/reports/execution/count${buildQuery(params)}`, { signal: opts?.signal });
     },
 
     /** Per-pipeline execution history — recent runs for a single pipeline, newest first. */
     listPipelineExecutions: async (pipelineId: string, params?: { from?: string; to?: string; limit?: number; includeDescendants?: boolean }, opts?: { signal?: AbortSignal }) => {
-      return core.request<ApiResponse<{ executions: Array<{ execution_id: string; status: string; started_at: string | null; ended_at: string | null; duration_ms: number | null; failing_stage: string | null; failing_action: string | null; failure?: ExecutionFailure | null }> }>>(`/api/reports/execution/list${buildQuery({ pipelineId, ...params })}`, { signal: opts?.signal });
+      return core.request<ApiResponse<{ executions: Array<DeploymentRow & { failure?: ExecutionFailure | null }> }>>(`/api/reports/execution/list${buildQuery({ pipelineId, ...params })}`, { signal: opts?.signal });
     },
 
     /** Pipeline success rate over time. */
     getSuccessRate: async (params?: { interval?: string; from?: string; to?: string; includeDescendants?: boolean } & ReportBucketParams, opts?: { signal?: AbortSignal }) => {
-      return core.request<ApiResponse<{ timeline: Array<{ period: string; succeeded: number; failed: number; canceled: number; success_pct: number }> }>>(`/api/reports/execution/success-rate${buildQuery(params)}`, { signal: opts?.signal });
+      return core.request<ApiResponse<{ timeline: SuccessRatePoint[] }>>(`/api/reports/execution/success-rate${buildQuery(params)}`, { signal: opts?.signal });
     },
 
     /** Average pipeline duration stats. */
@@ -457,7 +466,7 @@ export function reportingApi(core: ApiCore) {
 
     /** Recent incidents + their deploy correlation + resolved state (org-admin), paginated. */
     listIncidents: async (params?: { limit?: number; offset?: number }, opts?: { signal?: AbortSignal }) => {
-      return core.request<ApiResponse<{ incidents: IncidentListItem[]; pagination: { limit: number; offset: number; hasMore: boolean } }>>(
+      return core.request<ApiResponse<{ incidents: IncidentListItem[]; pagination: Omit<PageInfo, 'total'> }>>(
         `/api/reports/incidents${buildQuery(params)}`, { signal: opts?.signal },
       );
     },

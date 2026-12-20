@@ -6,10 +6,15 @@ import { config } from '../../config';
 import { ApiError, MfaRequiredError, QuotaExceededError, StepUpRequiredError } from '../errors';
 import { API_URL, decodeTokenClaims, isAccessTokenRefusal, isMfaErrorCode, isStepUpErrorCode, parseRetryAfterSeconds, type ProposedByOptions } from '../util';
 import { ImpersonatingClient } from './impersonation';
-import { CLIENT_TYPE, CLIENT_TYPE_HEADER, type ApiRequestOptions } from './shared';
+import { CLIENT_TYPE, CLIENT_TYPE_HEADER, SESSION_IDENTITY_CHANGED, type ApiRequestOptions } from './shared';
 
 /** Reads a successful response into the caller's result type. */
-type ResponseReader<R> = (response: Response) => Promise<R>;
+interface ResponseReader<R> {
+  read: (response: Response, signal: AbortSignal) => Promise<R>;
+  /** The body is bounded by the request timeout too. Not for a file or text
+   *  download, which may legitimately stream for longer than that. */
+  timed: boolean;
+}
 
 /** `filename="…"` from a Content-Disposition header (the server sanitizes it). */
 function dispositionFilename(response: Response): string | undefined {
@@ -17,10 +22,12 @@ function dispositionFilename(response: Response): string | undefined {
 }
 
 /** Parse the JSON envelope of a 2xx; a body that won't parse is an error, not a fake success. */
-const readEnvelope = async <T>(response: Response): Promise<T> => {
+const readEnvelope = async <T>(response: Response, signal: AbortSignal): Promise<T> => {
   try {
     return await response.json() as T;
-  } catch {
+  } catch (err) {
+    // Cut off by the timeout or the caller, not malformed.
+    if (signal.aborted) throw err;
     throw new ApiError(`Malformed response body (HTTP ${response.status})`, response.status, 'MALFORMED_RESPONSE');
   }
 };
@@ -38,9 +45,6 @@ export function stripTags(message: unknown): string {
 function isMutatingMethod(method: string | undefined): boolean {
   return /POST|PUT|PATCH|DELETE/i.test(method ?? '');
 }
-
-/** `code` of the refusal to re-send a write under another identity (see `send`). */
-const SESSION_IDENTITY_CHANGED = 'SESSION_IDENTITY_CHANGED';
 
 /**
  * Whether two access tokens speak for the same person in the same org. A
@@ -120,7 +124,7 @@ export class RequestClient extends ImpersonatingClient {
    * `getNotificationTicket` early-unwraps the ticket string).
    */
   request<T>(endpoint: string, options: ApiRequestOptions = {}): Promise<T> {
-    return this.send(endpoint, options, readEnvelope<T>);
+    return this.send(endpoint, options, { timed: true, read: readEnvelope<T> });
   }
 
   /**
@@ -131,26 +135,29 @@ export class RequestClient extends ImpersonatingClient {
    * classification, 503 retry, `ApiError` from the error envelope.
    */
   requestRaw(endpoint: string, options: ApiRequestOptions = {}): Promise<Response> {
-    return this.send(endpoint, options, async (response) => response);
+    return this.send(endpoint, options, { timed: false, read: async (response) => response });
   }
 
   /** A file download: the body as a Blob plus the server's filename (or `fallbackName`). */
   requestBlob(endpoint: string, fallbackName: string, options: ApiRequestOptions = {}): Promise<{ blob: Blob; filename: string }> {
-    return this.send(endpoint, options, async (response) => ({
-      blob: await response.blob(),
-      filename: dispositionFilename(response) ?? fallbackName,
-    }));
+    return this.send(endpoint, options, {
+      timed: false,
+      read: async (response) => ({
+        blob: await response.blob(),
+        filename: dispositionFilename(response) ?? fallbackName,
+      }),
+    });
   }
 
   /** A text body (plain text, YAML, a raw JSON document). */
   requestText(endpoint: string, options: ApiRequestOptions = {}): Promise<string> {
-    return this.send(endpoint, options, (response) => response.text());
+    return this.send(endpoint, options, { timed: false, read: (response) => response.text() });
   }
 
   private async send<R>(
     endpoint: string,
     options: ApiRequestOptions,
-    read: ResponseReader<R>,
+    reader: ResponseReader<R>,
     _retryCount = 0,
     // Tracked separately from `_retryCount` so a 503 retry (which bumps
     // `_retryCount`) can't consume the one-shot 401 token-refresh — a GET that
@@ -184,9 +191,11 @@ export class RequestClient extends ImpersonatingClient {
     // run under.
     const controller = new AbortController();
     const timeoutMs = options.timeoutMs === undefined ? config.apiRequestTimeoutMs : options.timeoutMs;
-    const timeoutId = timeoutMs === null
-      ? undefined
-      : setTimeout(() => controller.abort(`Request timeout after ${timeoutMs}ms`), timeoutMs);
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const armTimeout = () => {
+      clearTimeout(timeoutId);
+      if (timeoutMs !== null) timeoutId = setTimeout(() => controller.abort(`Request timeout after ${timeoutMs}ms`), timeoutMs);
+    };
     const callerSignal = options.signal;
     const onCallerAbort = () => controller.abort(callerSignal!.reason);
     if (callerSignal) {
@@ -196,31 +205,43 @@ export class RequestClient extends ImpersonatingClient {
 
     // Client-only knobs never reach `fetch`.
     const { replayOnStepUp, timeoutMs: _timeoutMs, errorMessage, ...init } = options;
-    const response = await fetch(url, {
-      ...init,
-      headers,
-      credentials: 'same-origin',
-      // Never conditionally-cache API responses. Express sets an ETag on every
-      // JSON response, so a revalidated GET would come back 304 with an EMPTY
-      // body the envelope parse can't read. `no-store` forces a full 200.
-      cache: 'no-store',
-      signal: controller.signal,
-    }).finally(() => {
+    let response: Response;
+    let statusCode: number;
+    let data: { message?: string; code?: string; details?: Record<string, unknown> };
+    // Both cancellation sources stay linked until the BODY is read: headers can
+    // arrive and the body then stall, which would otherwise never settle.
+    try {
+      armTimeout();
+      response = await fetch(url, {
+        ...init,
+        headers,
+        credentials: 'same-origin',
+        // Never conditionally-cache API responses. Express sets an ETag on every
+        // JSON response, so a revalidated GET would come back 304 with an EMPTY
+        // body the envelope parse can't read. `no-store` forces a full 200.
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+
+      // Success/failure is decided by the REAL HTTP status, never a body
+      // `statusCode` field — a proxy or error page may omit/lie about it, and it
+      // must never override a genuine 4xx/5xx.
+      statusCode = response.status;
+      if (statusCode < 400) {
+        if (reader.timed) armTimeout();
+        else clearTimeout(timeoutId);
+        return await reader.read(response, controller.signal);
+      }
+
+      armTimeout();
+      data = await response.json().catch((err: unknown) => {
+        if (callerSignal?.aborted) throw err;
+        return {}; // no/odd body, or one that stalled: the status still answers
+      }) as typeof data;
+    } finally {
       clearTimeout(timeoutId);
       callerSignal?.removeEventListener('abort', onCallerAbort);
-    });
-
-    // Success/failure is decided by the REAL HTTP status, never a body
-    // `statusCode` field — a proxy or error page may omit/lie about it, and it
-    // must never override a genuine 4xx/5xx.
-    const statusCode = response.status;
-    if (statusCode < 400) return read(response);
-
-    const data = await response.json().catch(() => ({})) as {
-      message?: string;
-      code?: string;
-      details?: Record<string, unknown>;
-    };
+    }
 
     // Step-up rejection: don't trigger the access-token refresh dance —
     // refreshing won't help, the request needs a fresh step-up.
@@ -237,7 +258,7 @@ export class RequestClient extends ImpersonatingClient {
       // ceremony needs the click that started it. Those callers ask for the
       // step-up FIRST and surface a refusal themselves.
       if (typeof window !== 'undefined' && replayOnStepUp !== false) {
-        this.offerStepUpResume(error, endpoint, data, options, read, _retryCount, _refreshed);
+        this.offerStepUpResume(error, endpoint, data, options, reader, _retryCount, _refreshed);
       }
       throw error;
     }
@@ -273,7 +294,7 @@ export class RequestClient extends ImpersonatingClient {
         // Reuse `_retryCount`: this is a re-auth, not an overload retry, so it
         // must not be charged against the 503 budget. The `_refreshed` flag
         // already prevents a refresh loop.
-        return this.send(endpoint, options, read, _retryCount, true);
+        return this.send(endpoint, options, reader, _retryCount, true);
       }
       // The refresh was dropped because the session's identity changed while
       // it was out (org switch, impersonation start, a new sign-in): this 401
@@ -283,7 +304,7 @@ export class RequestClient extends ImpersonatingClient {
       // identity than the one it was made as. `_refreshed = true` makes it
       // one-shot, and a logout leaves no token, so it can't fire after one.
       if (this.accessToken && this.accessToken !== sentToken && !isMutatingMethod(options.method)) {
-        return this.send(endpoint, options, read, _retryCount, true);
+        return this.send(endpoint, options, reader, _retryCount, true);
       }
       this.throwIfRefreshUnavailable();
     }
@@ -312,7 +333,7 @@ export class RequestClient extends ImpersonatingClient {
     if (statusCode === 503 && _retryCount < 2 && !isMutatingMethod(options.method)
       && !scheduledOff && (retryAfterS === undefined || retryAfterS <= MAX_AUTO_RETRY_WAIT_S)) {
       await abortableSleep(Math.max(1000 * (_retryCount + 1), (retryAfterS ?? 0) * 1000), options.signal);
-      return this.send(endpoint, options, read, _retryCount + 1, _refreshed);
+      return this.send(endpoint, options, reader, _retryCount + 1, _refreshed);
     }
 
     const safeMessage = stripTags(data.message) || (errorMessage ?? 'Request failed');
@@ -345,7 +366,7 @@ export class RequestClient extends ImpersonatingClient {
     endpoint: string,
     data: { code?: string; message?: string },
     options: ApiRequestOptions,
-    read: ResponseReader<R>,
+    reader: ResponseReader<R>,
     _retryCount: number,
     _refreshed: boolean,
   ): void {
@@ -364,7 +385,7 @@ export class RequestClient extends ImpersonatingClient {
             const result = await this.send(
               endpoint,
               { ...options, headers: { ...(options.headers as Record<string, string>), ...this.stepUpHeader(stepUpToken) } },
-              read,
+              reader,
               _retryCount,
               _refreshed,
             );

@@ -152,6 +152,13 @@ describe('searchPublicListings', () => {
     expect(items).toEqual([]);
   });
 
+  it('the `(none)` bucket it names is a filter: it selects the rows with no value', async () => {
+    await searchPublicListings({ license: '(none)', computeType: '(none)' });
+    expect(executed[0].sql).toContain('l.license IS NULL');
+    expect(executed[0].sql).toContain('v.compute_type IS NULL');
+    expect(executed[0].params).not.toContain('(none)');
+  });
+
   it.each([
     [{ needsSecrets: true }, '> 0'],
     [{ needsSecrets: false }, '= 0'],

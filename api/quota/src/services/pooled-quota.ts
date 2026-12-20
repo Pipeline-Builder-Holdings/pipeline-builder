@@ -43,6 +43,7 @@ import { AppError, createLogger, emitCounter, enforcedQuotaLimit, ErrorCode, VAL
 import type { QuotaType, PlanTier } from '@pipeline-builder/api-core';
 import { tunables } from '../config/tunables.js';
 import { config } from '../config.js';
+import { evictOldestAtCap } from '../helpers/evict-oldest.js';
 import { expandOrgScope, findOrgWithHierarchy, getParentOrgId, resolveRootOrgId } from '../helpers/org-hierarchy.js';
 import type { OrgHierarchyLookup } from '../helpers/org-hierarchy.js';
 import { toOrgId } from '../helpers/org-id.js';
@@ -166,11 +167,7 @@ function rememberPoolStatus(orgId: string, quotaType: QuotaType, status: QuotaSt
   if (poolStatusCache.size >= tunables.cacheMaxEntries) {
     const now = Date.now();
     for (const [k, v] of poolStatusCache) if (v.expires <= now) poolStatusCache.delete(k);
-    // Map preserves insertion order, so the first key is the oldest write.
-    if (poolStatusCache.size >= tunables.cacheMaxEntries) {
-      const oldest = poolStatusCache.keys().next();
-      if (!oldest.done) poolStatusCache.delete(oldest.value);
-    }
+    evictOldestAtCap(poolStatusCache);
   }
   poolStatusCache.set(poolCacheKey(orgId, quotaType), { status, expires: Date.now() + ttl });
 }

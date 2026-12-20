@@ -4,10 +4,11 @@ import { RULE_TARGET_IDS, RULE_TARGET_LABELS, RULE_SEVERITY_IDS, SEVERITY_CONFIG
 import Link from 'next/link';
 import { Select } from '@/components/ui/Select';
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { BookOpen, ToggleLeft, ToggleRight, Copy, Pin, PinOff, Eye, CheckCircle, XCircle, AlertTriangle, Lock } from 'lucide-react';
+import { BookOpen, ToggleLeft, ToggleRight, Copy, Pin, PinOff, Eye, Lock } from 'lucide-react';
 import api from '@/lib/api';
 import { Pagination } from '@/components/ui/Pagination';
 import { usePagination } from '@/hooks/usePagination';
+import { CheckResult } from './CheckResult';
 import { RuleImpactPanel, type RuleImpact } from './RuleImpactPanel';
 import { TextEmptyState } from '@/components/ui/EmptyState';
 import { Checkbox } from '@/components/ui/Checkbox';
@@ -16,6 +17,7 @@ import { IconButton } from '@/components/ui/IconButton';
 import { TabBar } from '@/components/ui/TabBar';
 import { useToast } from '@/components/ui/Toast';
 import { useFeatureGate, type FeatureGateState } from '@/hooks/useFeatureGate';
+import { useMutation } from '@/hooks/useMutation';
 import { useUrlTab } from '@/hooks/useUrlTab';
 import { complianceSetFlagForTags, type ComplianceSetFlag } from '@/lib/feature-flags';
 import { formatError, settledFailureMessage } from '@/lib/constants';
@@ -54,6 +56,20 @@ const COMPLIANCE_SET_LABELS: Record<ComplianceSetFlag, string> = {
   compliance_standard: 'Standard',
   compliance_advanced: 'Advanced',
 };
+
+/** Each write this view sends (over one or more rule ids), and the toast when it fails. */
+const SUBSCRIPTION_ACTIONS = {
+  subscribe: { send: ([id]) => api.subscribeToRule(id!), failed: 'Failed to subscribe to rule' },
+  unsubscribe: { send: ([id]) => api.unsubscribeFromRule(id!), failed: 'Failed to unsubscribe' },
+  activate: { send: ([id]) => api.setSubscriptionActive(id!, true), failed: 'Failed to update subscription' },
+  deactivate: { send: ([id]) => api.setSubscriptionActive(id!, false), failed: 'Failed to update subscription' },
+  activateAll: { send: (ids) => api.bulkSetSubscriptionActive(ids, true), failed: 'Failed to update subscriptions' },
+  deactivateAll: { send: (ids) => api.bulkSetSubscriptionActive(ids, false), failed: 'Failed to update subscriptions' },
+  clone: { send: ([id]) => api.cloneRule(id!), failed: 'Failed to clone rule' },
+  pin: { send: ([id]) => api.pinSubscription(id!), failed: 'Failed to pin subscription' },
+  unpin: { send: ([id]) => api.unpinSubscription(id!), failed: 'Failed to unpin subscription' },
+} as const satisfies Record<string, { send: (ids: string[]) => Promise<unknown>; failed: string }>;
+type SubscriptionAction = keyof typeof SUBSCRIPTION_ACTIONS;
 
 interface SubscriptionManagerProps {
   /**
@@ -180,48 +196,22 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
   const catalogFilterKey = `${catalogTarget}\u0000${catalogSeverity}`;
   useResetOnChange(catalogFilterKey, catalogPage.reset);
 
-  // Route mutation failures to a toast — without this a rejected promise is
-  // unhandled and the user sees nothing happen.
-  const runMutation = async (fn: () => Promise<unknown>, errMsg: string) => {
-    try { await fn(); } catch (err) { toast.error(formatError(err, errMsg)); }
-  };
-
-  const handleToggle = (ruleId: string, isActive: boolean) => runMutation(async () => {
-    await api.setSubscriptionActive(ruleId, isActive);
-    void fetchSubscriptions();
-  }, 'Failed to update subscription');
-
-  const handleBulkToggle = (isActive: boolean) => runMutation(async () => {
-    if (selectedIds.size === 0) return;
-    await api.bulkSetSubscriptionActive([...selectedIds], isActive);
-    setSelectedIds(new Set());
-    void fetchSubscriptions();
-  }, 'Failed to update subscriptions');
-
-  const handleSubscribe = (ruleId: string) => runMutation(async () => {
-    await api.subscribeToRule(ruleId);
-    void fetchCatalog();
-  }, 'Failed to subscribe to rule');
-
-  const handleClone = (ruleId: string) => runMutation(async () => {
-    await api.cloneRule(ruleId);
-    void fetchSubscriptions();
-  }, 'Failed to clone rule');
-
-  const handlePin = (ruleId: string) => runMutation(async () => {
-    await api.pinSubscription(ruleId);
-    void fetchSubscriptions();
-  }, 'Failed to pin subscription');
-
-  const handleUnpin = (ruleId: string) => runMutation(async () => {
-    await api.unpinSubscription(ruleId);
-    void fetchSubscriptions();
-  }, 'Failed to unpin subscription');
-
-  const handleUnsubscribe = (ruleId: string) => runMutation(async () => {
-    await api.unsubscribeFromRule(ruleId);
-    void fetchSubscriptions();
-  }, 'Failed to unsubscribe');
+  // Every write goes through one lock: a second click while one is in flight is
+  // not sent (a double click on Clone made two copies). A failure is toasted.
+  const act = useMutation({
+    fn: (action: SubscriptionAction, ids: string[]): Promise<unknown> => SUBSCRIPTION_ACTIONS[action].send(ids),
+    // The rule list and the enforced count include subscribed rules.
+    invalidates: ['complianceRules'],
+    onError: (err, _message, action) => toast.error(formatError(err, SUBSCRIPTION_ACTIONS[action].failed)),
+    onSuccess: async (_res, action, ids) => {
+      // A bulk toggle is done with its selection; an unsubscribed rule is no longer a row to act on.
+      if (action === 'activateAll' || action === 'deactivateAll') setSelectedIds(new Set());
+      else if (action === 'unsubscribe') setSelectedIds((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
+      await (action === 'subscribe' ? fetchCatalog() : fetchSubscriptions());
+    },
+  });
+  const busy = act.pending;
+  const send = (action: SubscriptionAction, ...ids: string[]) => { if (ids.length > 0) void act.run(action, ids); };
 
   // Stamp of the newest preview request (bumped on open AND close), so a slower
   // answer for a rule the person has since moved off can't land under another row.
@@ -307,9 +297,9 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
           {canSelect && selectedIds.size > 0 && (
             <div className="flex items-center gap-2 p-2 bg-info-bg rounded-lg">
               <span className="text-sm text-info-strong">{selectedIds.size} selected</span>
-              <Button variant="success" size="xs" onClick={() => handleBulkToggle(true)}>Activate all</Button>
+              <Button variant="success" size="xs" disabled={busy} onClick={() => send('activateAll', ...selectedIds)}>Activate all</Button>
               {canWrite && (
-                <Button variant="secondary" size="xs" onClick={() => handleBulkToggle(false)}>Deactivate all</Button>
+                <Button variant="secondary" size="xs" disabled={busy} onClick={() => send('deactivateAll', ...selectedIds)}>Deactivate all</Button>
               )}
             </div>
           )}
@@ -329,6 +319,7 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
                       {canSelect && (
                         <Checkbox
                           checked={selectedIds.has(sub.ruleId)}
+                          aria-label={`Select ${sub.rule?.name || sub.ruleId}`}
                           onChange={() => toggleSelect(sub.ruleId)}
                         />
                       )}
@@ -363,8 +354,8 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
                       {(!sub.isActive || !readOnly) && (
                         <IconButton
                           restTone={sub.isActive ? 'success' : 'default'}
-                          onClick={() => handleToggle(sub.ruleId, !sub.isActive)}
-                          disabled={sessionReadOnly}
+                          onClick={() => send(sub.isActive ? 'deactivate' : 'activate', sub.ruleId)}
+                          disabled={sessionReadOnly || busy}
                           title={sessionReadOnly ? READ_ONLY_REASON : sub.isActive ? 'Deactivate' : 'Activate'}
                           aria-label={sub.isActive ? 'Deactivate' : 'Activate'}
                         >
@@ -373,20 +364,20 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
                       )}
                       {canWrite && (
                         <>
-                          <IconButton tone="primary" onClick={() => handleClone(sub.ruleId)} title="Clone as an org-owned rule (one-shot copy, no upstream sync)" aria-label="Clone to org rule">
+                          <IconButton tone="primary" disabled={busy} onClick={() => send('clone', sub.ruleId)} title="Clone as an org-owned rule (one-shot copy, no upstream sync)" aria-label="Clone to org rule">
                             <Copy className="h-4 w-4" />
                           </IconButton>
                           {sub.pinnedVersion ? (
                             // Pinned: purple at rest (matches the "pinned" badge language).
-                            <IconButton restTone="purple" onClick={() => handleUnpin(sub.ruleId)} title="Unpin version" aria-label="Unpin version">
+                            <IconButton restTone="purple" disabled={busy} onClick={() => send('unpin', sub.ruleId)} title="Unpin version" aria-label="Unpin version">
                               <PinOff className="h-4 w-4" />
                             </IconButton>
                           ) : (
-                            <IconButton tone="purple" onClick={() => handlePin(sub.ruleId)} title="Pin to current version" aria-label="Pin to current version">
+                            <IconButton tone="purple" disabled={busy} onClick={() => send('pin', sub.ruleId)} title="Pin to current version" aria-label="Pin to current version">
                               <Pin className="h-4 w-4" />
                             </IconButton>
                           )}
-                          <IconButton tone="danger" onClick={() => handleUnsubscribe(sub.ruleId)} title="Unsubscribe" aria-label="Unsubscribe">
+                          <IconButton tone="danger" disabled={busy} onClick={() => send('unsubscribe', sub.ruleId)} title="Unsubscribe" aria-label="Unsubscribe">
                             <span className="text-xs font-medium">&times;</span>
                           </IconButton>
                         </>
@@ -394,25 +385,7 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
                     </div>
                   </div>
                   {previewId === sub.ruleId && previewResult && (
-                    <div className="mx-3 mb-3 p-3 rounded-lg bg-surface-muted text-sm">
-                      <div className="flex items-center gap-3 mb-1">
-                        <span className="flex items-center gap-1 text-xs">
-                          {previewResult.passed ? <CheckCircle className="h-3.5 w-3.5 text-success" /> : <XCircle className="h-3.5 w-3.5 text-danger" />}
-                          {previewResult.passed ? 'Would pass' : 'Would fail'}
-                        </span>
-                        <span className="text-xs text-fg-muted">{previewResult.rulesEvaluated} rules evaluated</span>
-                      </div>
-                      {previewResult.violations.length > 0 && previewResult.violations.map((v, i) => (
-                        <div key={i} className="flex items-center gap-1.5 text-xs text-danger">
-                          <XCircle className="h-3 w-3 shrink-0" /> {v.ruleName}: {v.message}
-                        </div>
-                      ))}
-                      {previewResult.warnings.length > 0 && previewResult.warnings.map((w, i) => (
-                        <div key={i} className="flex items-center gap-1.5 text-xs text-warning">
-                          <AlertTriangle className="h-3 w-3 shrink-0" /> {w.ruleName}: {w.message}
-                        </div>
-                      ))}
-                    </div>
+                    <CheckResult result={previewResult} passed="Would pass" failed="Would fail" className="mx-3 mb-3" />
                   )}
                   {previewId === sub.ruleId && previewError && (
                     <ErrorAlert message={previewError} className="mx-3 mb-3" />
@@ -472,7 +445,7 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
                         <Lock className="h-3 w-3" aria-hidden="true" /> Requires {setMeta.label}
                       </Link>
                     ) : (
-                      <Button variant="primary" size="xs" readOnly={sessionReadOnly} onClick={() => handleSubscribe(rule.id)}>
+                      <Button variant="primary" size="xs" readOnly={sessionReadOnly} disabled={busy} onClick={() => send('subscribe', rule.id)}>
                         Subscribe
                       </Button>
                     )}

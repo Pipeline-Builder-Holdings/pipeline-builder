@@ -38,13 +38,11 @@ export type PluginRemediationSettingsWrite = z.infer<typeof PluginRemediationSet
 export const PluginRemediationLevelWriteSchema = z.object({
   level: Level.nullable(),
 }).strict();
-export type PluginRemediationLevelWrite = z.infer<typeof PluginRemediationLevelWriteSchema>;
 
 /** `POST /plugins/remediations/:id/approve` and `/reject` (plugins:write + step-up). */
 export const PluginRemediationDecisionSchema = z.object({
   reason: z.string().trim().max(1000).optional(),
 }).strict();
-export type PluginRemediationDecision = z.infer<typeof PluginRemediationDecisionSchema>;
 
 /** `GET /plugins/remediations` query. `stage` is one stage or a comma list. */
 export const PluginRemediationListQuerySchema = z.object({

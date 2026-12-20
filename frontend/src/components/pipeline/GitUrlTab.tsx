@@ -4,9 +4,9 @@ import { LoadingSpinner } from '@/components/ui/Loading';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
-import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { AiProviderModelPicker } from '@/components/ui/AiProviderModelPicker';
 import { useRepoAnalysis } from '@/hooks/internal/useRepoAnalysis';
+import { ReplaceDraftDialog } from '@/components/pipeline/ReplaceDraftDialog';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { RepoReadPrompt } from '@/components/pipeline/RepoReadPrompt';
 import { AnalysisResultPanel, MissingPluginsReview, missingPluginProblems } from '@/components/pipeline/AnalysisResultPanel';
@@ -457,17 +457,12 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
         </GeneratedConfigReview>
         {generatedProps && <AIServedBy servedBy={servedBy} usage={usage} />}
         {confirmRegenerate && (
-          <ConfirmDialog
-            title="Replace your edited draft?"
-            confirmLabel="Regenerate"
-            cancelLabel="Keep my draft"
+          <ReplaceDraftDialog
             onConfirm={() => { const run = confirmRegenerate; setConfirmRegenerate(null); run(); }}
             onCancel={() => setConfirmRegenerate(null)}
           >
-            <p className="text-sm text-fg-muted">
-              Regenerating replaces this draft with a new one, and the changes you made to it here — plugins swapped, steps removed, the project name — go with it.
-            </p>
-          </ConfirmDialog>
+            Regenerating replaces this draft with a new one, and the changes you made to it here — plugins swapped, steps removed, the project name — go with it.
+          </ReplaceDraftDialog>
         )}
         {namesPrompt && (
           <PipelineNamesModal

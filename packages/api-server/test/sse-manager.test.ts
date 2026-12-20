@@ -608,12 +608,9 @@ describe('SSEManager', () => {
       expect(manager.getOrgClientCount('org-a')).toBe(0);
     });
 
-    it('closes the dangling response when addClient is rejected after headers flush', async () => {
-      // The middleware pre-flight checks per-request + per-org caps but NOT the
-      // process-wide total-clients cap; addClient enforces that one. Fill the
-      // total cap with an anonymous client, then open a ticketed stream: the
-      // pre-flight passes, headers flush (200), but addClient returns false, so
-      // the middleware must end the dangling response and attach no client.
+    it('refuses a stream over the process-wide cap with a readable 503, before any header is flushed', async () => {
+      // Only addClient checked this cap, after the headers: the browser got an
+      // opened-then-closed stream (200) and retried it with a spent ticket.
       const capped = new SSEManager({
         maxTotalClients: 1,
         maxClientsPerRequest: 100,
@@ -628,8 +625,8 @@ describe('SSEManager', () => {
         const res = mockMwRes();
         await capped.middleware()({ params: { requestId: REQ_ID }, query: { ticket } }, res);
 
-        // Headers flushed (past the caps pre-flight) but the add was rejected.
-        expect(res.flushed).toBe(true);
+        expect(res.statusCode).toBe(503);
+        expect(res.flushed).toBe(false);
         expect(res.ended).toBe(true);
         expect(capped.getClientCount(REQ_ID)).toBe(0);
         // The org counter was never incremented for the rejected add.

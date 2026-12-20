@@ -43,7 +43,7 @@ function VulnSeverityIcon({ grade, className = 'mt-0.5 h-3.5 w-3.5 shrink-0' }: 
 }
 
 /** One warning as any of the three surfaces receives it. */
-export interface GradedWarning {
+interface GradedWarning {
   code: string;
   message: string;
   severity?: string;

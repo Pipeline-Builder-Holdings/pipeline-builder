@@ -450,7 +450,7 @@ describe('reportingService satisfies the section data source', () => {
    * anything when the customer picked it.
    */
   it('getAdoption reads the org\'s own time-saved assumption', async () => {
-    tx.queue([{ minutes: 30 }], [{ total_pipelines: 4, active_pipelines: 2, active_teams: 1, deploy_tracked: 2, by_source: {} }]);
+    tx.queue([{ value: 30 }], [{ total_pipelines: 4, active_pipelines: 2, active_teams: 1, deploy_tracked: 2, by_source: {} }]);
     expect((await service.getAdoption(SCOPE)).estimatedMinutesSaved).toBe(120);
   });
 

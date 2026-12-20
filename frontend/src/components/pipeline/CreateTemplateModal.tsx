@@ -59,20 +59,35 @@ function detectRepo(props: BuilderProps | undefined | null): string | null {
   return typeof repo === 'string' && repo.trim() && !repo.includes('{{') ? repo : null;
 }
 
-/** Swap each input's `replaces` literal with `{{ vars.<name> }}` throughout the
- *  props JSON, so instantiate can bake a user-supplied value back in. Pure. */
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Swap each input's `replaces` literal with `{{ vars.<name> }}` in every string
+ * value of the props, so instantiate can bake a user-supplied value back in.
+ * One pass over the VALUES (longest literal first): a literal holding a quote
+ * or a backslash still matches, object keys stay as they are, and one row's
+ * placeholder is never rewritten by another row. Pure.
+ */
 function parameterizeProps(props: BuilderProps, rows: CreatableInput[]): BuilderProps {
-  let json = JSON.stringify(props);
+  const names = new Map<string, string>();
   for (const r of rows) {
     // Only rows that also become a declared input (`toTemplateInputs` keeps
     // named rows, trimmed). Substituting a nameless row would write
     // `{{ vars. }}` — a reference to nothing — into the saved props, breaking
     // that value in every instance of the template.
     const name = r.name.trim();
-    if (!name || !r.replaces.trim()) continue;
-    json = json.split(r.replaces).join(`{{ vars.${name} }}`);
+    if (name && r.replaces.trim() && !names.has(r.replaces)) names.set(r.replaces, name);
   }
-  return JSON.parse(json) as BuilderProps;
+  if (names.size === 0) return props;
+  const literals = [...names.keys()].sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(literals.map(escapeRegExp).join('|'), 'g');
+  const swap = (value: unknown): unknown => {
+    if (typeof value === 'string') return value.replace(pattern, (literal) => `{{ vars.${names.get(literal)} }}`);
+    if (Array.isArray(value)) return value.map(swap);
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, swap(v)]));
+    return value;
+  };
+  return swap(props) as BuilderProps;
 }
 
 const BLANK_CREATABLE_INPUT: CreatableInput = { ...BLANK_EDITABLE_INPUT, replaces: '' };
@@ -135,10 +150,15 @@ export function CreateTemplateModal({ pipeline, draft, canPublish, onClose, onCr
   const [description, setDescription] = useState(draft?.description ?? '');
   const [keywords, setKeywords] = useState(draft?.keywords ?? '');
   const [visibility, setVisibility] = useState<TemplateVisibility>('private');
-  const dirty = useIsDirty({ selectedId, name, category, description, keywords, visibility });
   const [inputs, setInputs] = useState<CreatableInput[]>(() => toEditableInputs(fromDraft?.inputs).map((r) => ({ ...r, replaces: '' })));
   // The config the template is saved from: the draft's (already parameterized), else the chosen pipeline's.
   const sourceProps = fromDraft?.props ?? source?.props;
+  // The repository input the modal adds by itself is not an edit.
+  const sourceRepo = detectRepo(source?.props);
+  const edited = useIsDirty({
+    selectedId, name, category, description, keywords, visibility,
+    inputs: inputs.filter((r) => JSON.stringify(r) !== JSON.stringify({ ...REPO_INPUT, replaces: sourceRepo })),
+  });
 
   // One-click: declare a `repo` input pre-filled with the source's repository as
   // its `replaces` value, so the template can target ANY repo on instantiate.
@@ -203,9 +223,11 @@ export function CreateTemplateModal({ pipeline, draft, canPublish, onClose, onCr
   const selectPipeline = async (id: string) => {
     const gen = ++selectGenRef.current;
     setSelectedId(id);
+    // The previous pipeline's config must not back a template labelled with this one.
+    setSource(null);
     setError(null);
     setSuccess(null);
-    if (!id) { setSource(null); return; }
+    if (!id) { setSourceLoading(false); return; }
     setSourceLoading(true);
     try {
       const res = await api.getPipelineById(id);
@@ -283,7 +305,7 @@ export function CreateTemplateModal({ pipeline, draft, canPublish, onClose, onCr
   );
 
   return (
-    <Modal title="Create template" onClose={onClose} maxWidth="max-w-lg" tall footer={footer} dirty={dirty}>
+    <Modal title="Create template" onClose={onClose} maxWidth="max-w-lg" tall footer={footer} dirty={edited && !created} busy={createM.pending}>
       <div className="space-y-4">
         <p className="text-sm text-fg-muted">
           Save a pipeline&apos;s configuration as a reusable golden-path starter. Teams instantiate it to spin up a governed pipeline in a few fields.

@@ -104,8 +104,11 @@ describe('submitFlowReducer', () => {
 describe('classifySubmissionError', () => {
   it('reads the contract codes', () => {
     expect(classifySubmissionError(new ApiError('off', 404, 'SUBMISSIONS_DISABLED')).kind).toBe('disabled');
-    const limit = classifySubmissionError(Object.assign(new ApiError('slow down', 429, 'SUBMISSION_LIMIT'), { retryAfter: 3600 }));
+    const limit = classifySubmissionError(Object.assign(new ApiError('At most 3 submissions a day; try again tomorrow.', 429, 'SUBMISSION_LIMIT'), { retryAfter: 3600 }));
     expect(limit).toMatchObject({ kind: 'limit', retryAfter: 3600, message: expect.stringMatching(/3 submissions a day/) });
+    // The inspect step has its own, different cap under the same code; both caps are configurable.
+    expect(classifySubmissionError(new ApiError('At most 10 inspections a day; try again tomorrow.', 429, 'SUBMISSION_LIMIT')))
+      .toEqual({ kind: 'limit', message: 'At most 10 inspections a day; try again tomorrow.' });
     expect(classifySubmissionError(new ApiError('rate', 429, 'RATE_LIMIT_EXCEEDED'))).toMatchObject({ kind: 'limit', message: expect.stringMatching(/Too many requests/) });
     expect(classifySubmissionError(new ApiError('community/eslint belongs to another submitter', 409, 'NAME_TAKEN')))
       .toEqual({ kind: 'name_taken', message: 'community/eslint belongs to another submitter' });

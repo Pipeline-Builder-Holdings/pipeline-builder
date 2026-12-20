@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import api from '@/lib/api';
 import type { RegistryRepository, RegistryRepoGroup } from '@/types';
 
@@ -36,7 +36,12 @@ export function useRepositoryList({ enabled = true }: { enabled?: boolean } = {}
     error: null,
   });
 
+  // The newest load wins: a refresh during `loadMore` replaces the list, so the
+  // page still on its way must not append its rows (or its cursor) to it.
+  const latestLoad = useRef(0);
+
   const loadPage = useCallback(async (cursor: string | null, append: boolean) => {
+    const load = ++latestLoad.current;
     setState((s) => ({ ...s, loading: true, error: null }));
     try {
       // nonEmpty: hide repos with no tags (empty shells the registry keeps
@@ -47,6 +52,7 @@ export function useRepositoryList({ enabled = true }: { enabled?: boolean } = {}
       };
       if (cursor) params.cursor = cursor;
       const res = await api.listImages(params);
+      if (load !== latestLoad.current) return;
       const repositoriesRaw = res.data?.repositories ?? [];
       // Backend returns repository names as plain strings under the
       // `repositories` field; lift them into `RegistryRepository` shape.
@@ -67,6 +73,7 @@ export function useRepositoryList({ enabled = true }: { enabled?: boolean } = {}
         error: null,
       }));
     } catch (err) {
+      if (load !== latestLoad.current) return;
       setState((s) => ({ ...s, loading: false, error: err as Error }));
     }
   }, []);

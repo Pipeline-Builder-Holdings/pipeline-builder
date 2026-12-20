@@ -86,8 +86,8 @@ describe('every template field exists on the entity it targets', () => {
       pipeline: new Set(Object.keys(getTableColumns(schema.pipeline))),
     };
 
-    const { STEP_FACTS_KEY, STEP_FACT_FIELDS } = await import('../src/helpers/pipeline-step-facts.js');
-    const stepFacts = new Set<string>(STEP_FACT_FIELDS);
+    const { derivePipelineStepFacts, STEP_FACTS_KEY } = await import('../src/helpers/pipeline-step-facts.js');
+    const stepFacts = new Set(Object.keys(derivePipelineStepFacts({}, new Map())));
 
     const unknown = RULE_TEMPLATES
       // A pipeline's derived step facts are not a column but a resolved

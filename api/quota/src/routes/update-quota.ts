@@ -15,6 +15,16 @@ import { notifyThresholds } from '../services/threshold-notifier.js';
 import { recordUsage, recordUsageEvent, type UsageEventInput } from '../services/usage-ledger.js';
 import { UpdateQuotaSchema, EntitlementSyncSchema, IncrementQuotaSchema, DecrementQuotaSchema, DraftOutcomeSchema, ReportUsageSchema, ResetQuotaSchema } from '../validation/schemas.js';
 
+/** `withRoute`, with a missing org document answered as a 404. */
+const orgRoute = (handler: Parameters<typeof withRoute>[0]) => withRoute(async (args) => {
+  try {
+    return await handler(args);
+  } catch (error) {
+    if (error instanceof OrgNotFoundError) throw new NotFoundError('Organization not found.');
+    throw error;
+  }
+});
+
 export function createUpdateQuotaRoutes(svc: QuotaService = defaultQuotaService): Router {
   const router: Router = Router();
 
@@ -22,7 +32,7 @@ export function createUpdateQuotaRoutes(svc: QuotaService = defaultQuotaService)
   // route. They differ in who may call them, how the audit row is attributed,
   // and billing's change-moment watermark (a stale retry is skipped, not applied).
   const updateQuota = (actor: 'staff' | 'billing') =>
-    withRoute(async ({ req, res, ctx, userId }) => {
+    orgRoute(async ({ req, res, ctx, userId }) => {
       const targetOrgId = getParam(req.params, 'orgId')!;
 
       let body: { tier?: string; quotas?: Partial<Record<QuotaType, number>> };
@@ -39,49 +49,44 @@ export function createUpdateQuotaRoutes(svc: QuotaService = defaultQuotaService)
         body = validation.value;
       }
 
-      try {
-        let result;
-        if (occurredAt) {
-          const synced = await svc.syncEntitlements(targetOrgId, body, occurredAt);
-          if (!synced.applied) {
-            // Nothing written, so nothing to audit: a newer sync already set
-            // this org's limits. 200 so billing's retry stops retrying.
-            ctx.log('COMPLETED', 'Skipped stale entitlement sync', { orgId: targetOrgId, occurredAt: occurredAt.toISOString() });
-            return sendSuccess(res, 200, { quota: synced.quota, skipped: true }, 'Stale sync skipped');
-          }
-          result = synced.quota;
-        } else {
-          result = await svc.update(targetOrgId, body);
+      let result;
+      if (occurredAt) {
+        const synced = await svc.syncEntitlements(targetOrgId, body, occurredAt);
+        if (!synced.applied) {
+          // Nothing written, so nothing to audit: a newer sync already set
+          // this org's limits. 200 so billing's retry stops retrying.
+          ctx.log('COMPLETED', 'Skipped stale entitlement sync', { orgId: targetOrgId, occurredAt: occurredAt.toISOString() });
+          return sendSuccess(res, 200, { quota: synced.quota, skipped: true }, 'Stale sync skipped');
         }
-        ctx.log('COMPLETED', 'Updated quota', { orgId: targetOrgId });
-
-        // Best-effort attributed audit — the tier/limit edit succeeded. The new
-        // limits are read back off the applied result; numeric limits + tier are
-        // safe to record (no secrets / AWS account ids).
-        const changedQuotaTypes = body.quotas ? Object.keys(body.quotas) : [];
-        const newLimits = Object.fromEntries(
-          changedQuotaTypes.map((t) => [t, result.quotas[t as QuotaType]?.limit]),
-        );
-        recordAudit({
-          action: 'quota.limit.update',
-          actorId: actorId({ userId }),
-          // Staff act from the system org on a tenant (`requireSystemOrg`);
-          // billing's sync is recorded FOR the org it targets, like the
-          // reporting and compliance legs.
-          orgId: actor === 'staff' ? SYSTEM_ORG_ID : targetOrgId,
-          affectedOrgId: targetOrgId,
-          details: {
-            ...(body.tier !== undefined ? { tier: body.tier } : {}),
-            ...(changedQuotaTypes.length ? { quotaTypes: changedQuotaTypes, newLimits } : {}),
-            ...(occurredAt ? { billingOccurredAt: occurredAt.toISOString() } : {}),
-          },
-        });
-
-        return sendSuccess(res, 200, { quota: result }, 'Updated successfully');
-      } catch (error) {
-        if (error instanceof OrgNotFoundError) throw new NotFoundError('Organization not found.');
-        throw error;
+        result = synced.quota;
+      } else {
+        result = await svc.update(targetOrgId, body);
       }
+      ctx.log('COMPLETED', 'Updated quota', { orgId: targetOrgId });
+
+      // Best-effort attributed audit — the tier/limit edit succeeded. The new
+      // limits are read back off the applied result; numeric limits + tier are
+      // safe to record (no secrets / AWS account ids).
+      const changedQuotaTypes = body.quotas ? Object.keys(body.quotas) : [];
+      const newLimits = Object.fromEntries(
+        changedQuotaTypes.map((t) => [t, result.quotas[t as QuotaType]?.limit]),
+      );
+      recordAudit({
+        action: 'quota.limit.update',
+        actorId: actorId({ userId }),
+        // Staff act from the system org on a tenant (`requireSystemOrg`);
+        // billing's sync is recorded FOR the org it targets, like the
+        // reporting and compliance legs.
+        orgId: actor === 'staff' ? SYSTEM_ORG_ID : targetOrgId,
+        affectedOrgId: targetOrgId,
+        details: {
+          ...(body.tier !== undefined ? { tier: body.tier } : {}),
+          ...(changedQuotaTypes.length ? { quotaTypes: changedQuotaTypes, newLimits } : {}),
+          ...(occurredAt ? { billingOccurredAt: occurredAt.toISOString() } : {}),
+        },
+      });
+
+      return sendSuccess(res, 200, { quota: result }, 'Updated successfully');
     });
 
   // PUT /quotas/:orgId — update an org's tier and/or quota limits.
@@ -138,37 +143,32 @@ export function createUpdateQuotaRoutes(svc: QuotaService = defaultQuotaService)
     // its caps). Step-up re-verifies the human sysadmin; service principals exempt.
     requireStepUp as RequestHandler,
     audited('quota.reset'),
-    withRoute(async ({ req, res, ctx, userId }) => {
+    orgRoute(async ({ req, res, ctx, userId }) => {
       const targetOrgId = getParam(req.params, 'orgId')!;
 
       const validation = validateBody(req, ResetQuotaSchema);
       if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
       const { quotaType } = validation.value;
 
-      try {
-        const result = await svc.resetUsage(targetOrgId, quotaType);
-        ctx.log('COMPLETED', 'Reset quota usage', { orgId: targetOrgId, quotaType });
+      const result = await svc.resetUsage(targetOrgId, quotaType);
+      ctx.log('COMPLETED', 'Reset quota usage', { orgId: targetOrgId, quotaType });
 
-        // Best-effort attributed audit — the usage-counter reset succeeded.
-        // Reset zeroes the affected counter(s); `newUsed: 0` records the applied
-        // value (the pre-reset counter is not read back here).
-        recordAudit({
-          action: 'quota.reset',
-          actorId: actorId({ userId }),
-          // The actor is system-org staff (`requireSystemOrg`) acting on a tenant.
-          orgId: SYSTEM_ORG_ID,
-          affectedOrgId: targetOrgId,
-          details: { quotaType: quotaType ?? 'all', newUsed: 0 },
-        });
+      // Best-effort attributed audit — the usage-counter reset succeeded.
+      // Reset zeroes the affected counter(s); `newUsed: 0` records the applied
+      // value (the pre-reset counter is not read back here).
+      recordAudit({
+        action: 'quota.reset',
+        actorId: actorId({ userId }),
+        // The actor is system-org staff (`requireSystemOrg`) acting on a tenant.
+        orgId: SYSTEM_ORG_ID,
+        affectedOrgId: targetOrgId,
+        details: { quotaType: quotaType ?? 'all', newUsed: 0 },
+      });
 
-        return sendSuccess( res, 200,
-          { quota: result },
-          quotaType ? `${quotaType} usage reset successfully`: 'All quota usage reset successfully',
-        );
-      } catch (error) {
-        if (error instanceof OrgNotFoundError) throw new NotFoundError('Organization not found.');
-        throw error;
-      }
+      return sendSuccess( res, 200,
+        { quota: result },
+        quotaType ? `${quotaType} usage reset successfully`: 'All quota usage reset successfully',
+      );
     }),
   );
 
@@ -186,7 +186,7 @@ export function createUpdateQuotaRoutes(svc: QuotaService = defaultQuotaService)
     // authorizeOrg() alone admits any same-org member — this is what makes the
     // endpoint service-only.
     requireInternalCaller as RequestHandler,
-    withRoute(async ({ req, res, ctx }) => {
+    orgRoute(async ({ req, res, ctx }) => {
       const targetOrgId = getParam(req.params, 'orgId')!;
 
       // AFTER-THE-CALL usage REPORT (api-core `QuotaService.reportUsage`): an AI
@@ -221,105 +221,100 @@ export function createUpdateQuotaRoutes(svc: QuotaService = defaultQuotaService)
       if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
       const { quotaType, amount, attribution, meter, groups } = validation.value;
 
-      try {
-        const typedType = quotaType as QuotaType;
+      const typedType = quotaType as QuotaType;
 
-        // METERED batch (api-core's per-pod increment batcher): partial
-        // admission, never a 429 — the requests were already served. The
-        // counted part lands as `counted`, the rest as `overshoot`.
-        if (meter) {
-          const result = await svc.incrementMetered(targetOrgId, typedType, amount);
-          recordUsage(splitMeteredGroups(targetOrgId, result.rootOrgId, typedType, groups ?? [{ amount, attribution }], result.counted));
-          // UNITS PAST THE CAP, as a series rather than only as rows.
-          //
-          // The per-org rows already land in `usage_events` with full
-          // attribution, which is the drill-down; this is what an ALERT can see.
-          // It exists because overshoot is how the build meter's one known
-          // imprecision shows up: admission is a check rather than a
-          // reservation, so two builds submitted at the cap can both be admitted
-          // and each overshoot by its own cost. That exposure is bounded (the
-          // per-org slot caps x the per-build wall-clock bound), small, and in
-          // the customer's favour — so it is MEASURED rather than prevented, and
-          // this is the measurement. If it ever stops being small, the series is
-          // what says so.
-          if (result.overshoot > 0) {
-            incCounter('quota_overshoot_total', { type: quotaType }, result.overshoot);
-          }
-          // Nothing counted ⇒ nothing crossed; the notifier skips it cheaply.
-          void notifyThresholds({
-            rootOrgId: result.rootOrgId,
-            quotaType: typedType,
-            limit: result.quota.limit,
-            used: result.quota.used,
-            amount: result.counted,
-            resetAt: result.quota.resetAt,
-          });
-          ctx.log('COMPLETED', 'Applied metered quota increment', { orgId: targetOrgId, quotaType, amount, counted: result.counted, overshoot: result.overshoot });
-          return sendSuccess(res, 200, { quota: result.quota, counted: result.counted, overshoot: result.overshoot }, 'Usage metered');
+      // METERED batch (api-core's per-pod increment batcher): partial
+      // admission, never a 429 — the requests were already served. The
+      // counted part lands as `counted`, the rest as `overshoot`.
+      if (meter) {
+        const result = await svc.incrementMetered(targetOrgId, typedType, amount);
+        recordUsage(splitMeteredGroups(targetOrgId, result.rootOrgId, typedType, groups ?? [{ amount, attribution }], result.counted));
+        // UNITS PAST THE CAP, as a series rather than only as rows.
+        //
+        // The per-org rows already land in `usage_events` with full
+        // attribution, which is the drill-down; this is what an ALERT can see.
+        // It exists because overshoot is how the build meter's one known
+        // imprecision shows up: admission is a check rather than a
+        // reservation, so two builds submitted at the cap can both be admitted
+        // and each overshoot by its own cost. That exposure is bounded (the
+        // per-org slot caps x the per-build wall-clock bound), small, and in
+        // the customer's favour — so it is MEASURED rather than prevented, and
+        // this is the measurement. If it ever stops being small, the series is
+        // what says so.
+        if (result.overshoot > 0) {
+          incCounter('quota_overshoot_total', { type: quotaType }, result.overshoot);
         }
-
-        // The account's OPTIONAL AI controls (per-member share, token budget),
-        // checked before the counter moves. Off unless a billing contact set
-        // them; a refusal is a distinct 429 code the calling service relays.
-        if (typedType === 'aiCalls') {
-          const denial = await checkAiControls(svc, targetOrgId, amount, attribution);
-          if (denial) {
-            recordUsageEvent({ orgId: targetOrgId, rootOrgId: await resolveRootOrgId(targetOrgId), quotaType: typedType, amount, outcome: 'denied', attribution });
-            ctx.log('INFO', 'aiCalls reservation refused by an AI control', { orgId: targetOrgId, code: denial.code });
-            if (!res.headersSent) res.setHeader('Retry-After', Math.max(0, Math.ceil((new Date(denial.quota.resetAt).getTime() - Date.now()) / 1000)));
-            return sendError(res, 429, denial.message, denial.code, { quota: denial.quota, quotaType, resetAt: denial.quota.resetAt });
-          }
-        }
-
-        // No bypass: the only callers are services, and a service metering a
-        // tenant's usage must never be able to waive that tenant's cap — the
-        // service has no bypass path at all.
-        const result = await svc.incrementUsage(targetOrgId, typedType, amount);
-
-        // Ledger + notices are fire-and-forget: attribution, never enforcement.
-        // A DENIAL (a reservation refused at the limit) is recorded too — the
-        // counter stops at the limit, so the ledger is the only place a refused
-        // attempt is visible.
-        recordUsageEvent({
-          orgId: targetOrgId,
-          rootOrgId: result.rootOrgId,
-          quotaType: typedType,
-          amount,
-          outcome: result.exceeded ? 'denied' : 'counted',
-          attribution,
-        });
+        // Nothing counted ⇒ nothing crossed; the notifier skips it cheaply.
         void notifyThresholds({
           rootOrgId: result.rootOrgId,
           quotaType: typedType,
           limit: result.quota.limit,
           used: result.quota.used,
-          amount: result.exceeded ? 0 : amount,
+          amount: result.counted,
           resetAt: result.quota.resetAt,
         });
-
-        if (result.exceeded) {
-          return sendQuotaExceeded( res,
-            quotaType,
-            {
-              type: result.quota.type,
-              limit: result.quota.limit,
-              used: result.quota.used,
-              remaining: result.quota.remaining,
-            },
-            result.quota.resetAt,
-            undefined,
-            // The calling service re-answers this refusal to its user (and
-            // counts it there); counting here too would double every denial.
-            { countDenial: false },
-          );
-        }
-
-        ctx.log('COMPLETED', 'Incremented quota usage', { orgId: targetOrgId, quotaType, amount });
-        return sendSuccess(res, 200, { quota: result.quota }, 'Usage incremented successfully');
-      } catch (error) {
-        if (error instanceof OrgNotFoundError) throw new NotFoundError('Organization not found.');
-        throw error;
+        ctx.log('COMPLETED', 'Applied metered quota increment', { orgId: targetOrgId, quotaType, amount, counted: result.counted, overshoot: result.overshoot });
+        return sendSuccess(res, 200, { quota: result.quota, counted: result.counted, overshoot: result.overshoot }, 'Usage metered');
       }
+
+      // The account's OPTIONAL AI controls (per-member share, token budget),
+      // checked before the counter moves. Off unless a billing contact set
+      // them; a refusal is a distinct 429 code the calling service relays.
+      if (typedType === 'aiCalls') {
+        const denial = await checkAiControls(svc, targetOrgId, amount, attribution);
+        if (denial) {
+          recordUsageEvent({ orgId: targetOrgId, rootOrgId: await resolveRootOrgId(targetOrgId), quotaType: typedType, amount, outcome: 'denied', attribution });
+          ctx.log('INFO', 'aiCalls reservation refused by an AI control', { orgId: targetOrgId, code: denial.code });
+          if (!res.headersSent) res.setHeader('Retry-After', Math.max(0, Math.ceil((new Date(denial.quota.resetAt).getTime() - Date.now()) / 1000)));
+          return sendError(res, 429, denial.message, denial.code, { quota: denial.quota, quotaType, resetAt: denial.quota.resetAt });
+        }
+      }
+
+      // No bypass: the only callers are services, and a service metering a
+      // tenant's usage must never be able to waive that tenant's cap — the
+      // service has no bypass path at all.
+      const result = await svc.incrementUsage(targetOrgId, typedType, amount);
+
+      // Ledger + notices are fire-and-forget: attribution, never enforcement.
+      // A DENIAL (a reservation refused at the limit) is recorded too — the
+      // counter stops at the limit, so the ledger is the only place a refused
+      // attempt is visible.
+      recordUsageEvent({
+        orgId: targetOrgId,
+        rootOrgId: result.rootOrgId,
+        quotaType: typedType,
+        amount,
+        outcome: result.exceeded ? 'denied' : 'counted',
+        attribution,
+      });
+      void notifyThresholds({
+        rootOrgId: result.rootOrgId,
+        quotaType: typedType,
+        limit: result.quota.limit,
+        used: result.quota.used,
+        amount: result.exceeded ? 0 : amount,
+        resetAt: result.quota.resetAt,
+      });
+
+      if (result.exceeded) {
+        return sendQuotaExceeded( res,
+          quotaType,
+          {
+            type: result.quota.type,
+            limit: result.quota.limit,
+            used: result.quota.used,
+            remaining: result.quota.remaining,
+          },
+          result.quota.resetAt,
+          undefined,
+          // The calling service re-answers this refusal to its user (and
+          // counts it there); counting here too would double every denial.
+          { countDenial: false },
+        );
+      }
+
+      ctx.log('COMPLETED', 'Incremented quota usage', { orgId: targetOrgId, quotaType, amount });
+      return sendSuccess(res, 200, { quota: result.quota }, 'Usage incremented successfully');
     }),
   );
 
@@ -342,7 +337,7 @@ export function createUpdateQuotaRoutes(svc: QuotaService = defaultQuotaService)
     // rollback once on no response; a retry whose original DID land replays
     // the first answer here instead of refunding the slot twice.
     idempotencyMiddleware() as RequestHandler,
-    withRoute(async ({ req, res, ctx }) => {
+    orgRoute(async ({ req, res, ctx }) => {
       const targetOrgId = getParam(req.params, 'orgId')!;
 
       const validation = validateBody(req, DecrementQuotaSchema);

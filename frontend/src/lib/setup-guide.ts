@@ -40,12 +40,12 @@ export const CLI_MIN_NODE = '26.14';
 /** Pre-filled region; the CLI's own default when nothing is set. */
 export const DEFAULT_SETUP_REGION = 'us-east-1';
 
-/** An AWS region code (`us-east-1`, `ap-southeast-2`, `us-gov-west-1`). */
+/** An AWS region code (`us-east-1`, `ap-southeast-2`, `us-gov-west-1`, `eu-isoe-west-1`). */
 const AWS_REGION_RE = /^[a-z]{2}(-[a-z]+)+-\d+$/;
 
 /**
- * Whether `value` is a region code. The value is pasted into a shell command the
- * admin will run, so anything else is refused rather than quoted.
+ * Whether `value` is a region code. Callers put the value in a URL's host or in
+ * a shell command an admin will run, so anything else is refused, not escaped.
  */
 export function isAwsRegion(value: string): boolean {
   return AWS_REGION_RE.test(value);

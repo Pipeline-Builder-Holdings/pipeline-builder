@@ -3,7 +3,7 @@
 
 import type { ApiCore } from '../core';
 import { buildQuery, type ProposedByOptions } from '../util';
-import type { ApiResponse, BuilderProps, PipelineTemplate, TemplateVisibility } from '@/types';
+import type { ApiResponse, PageInfo, BuilderProps, PipelineTemplate, TemplateVisibility } from '@/types';
 
 export function pipelineTemplatesApi(core: ApiCore) {
   return {
@@ -11,7 +11,7 @@ export function pipelineTemplatesApi(core: ApiCore) {
      *  `org`/`public` templates + their own `private` drafts, widened by the
      *  parent org's and the system org's public catalog. */
     listPipelineTemplates: async (params?: Record<string, string>) => {
-      return core.request<ApiResponse<{ templates: PipelineTemplate[]; pagination: { total: number; limit: number; offset: number; hasMore: boolean } }>>(
+      return core.request<ApiResponse<{ templates: PipelineTemplate[]; pagination: PageInfo }>>(
         `/api/pipeline-templates${buildQuery(params)}`,
       );
     },

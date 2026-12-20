@@ -1,6 +1,6 @@
 // GENERATED FROM docs/audit-events.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 8680cbcfb2933cac3d66143885db98e0ca27a144b0ef745287987bf1668f4a1d
+// SOURCE-SHA256: ce0305f319ea6c2818cf40930730f0f3dac6a395aea4953d6e7242c4e380a524
 // SPDX-License-Identifier: Apache-2.0
 import { ScrollText } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -248,6 +248,10 @@ export const auditEventsTopic: HelpTopic = {
         {
           "type": "text",
           "content": "(default 5 min) one platform replica publishes each advanced chain head — { chainKey, seq, hash, headCreatedAt, exportedAt }, signed with the same key — to an S3-compatible bucket created with Object Lock: <prefix>/<chainKey>/<seq>.json plus <prefix>/<chainKey>/latest.json, each PUT carrying x-amz-object-lock-mode (AUDIT_HEAD_EXPORT_LOCK_MODE, default COMPLIANCE) and a retain-until date AUDIT_HEAD_EXPORT_RETENTION_DAYS (default 400) ahead. This is what exposes tail truncation — deleting the newest rows and rewinding the in-DB head leaves an internally consistent, shorter chain that only an external anchor can contradict."
+        },
+        {
+          "type": "text",
+          "content": "An export never overwrites a published head that the chain no longer holds. It fails on every pass, and the sweep reports stale, until the cause is resolved. After a deliberate database restore or reset, remove <prefix>/<chainKey>/latest.json (this adds a delete marker; the locked versions stay) before exports can resume."
         },
         {
           "type": "list",

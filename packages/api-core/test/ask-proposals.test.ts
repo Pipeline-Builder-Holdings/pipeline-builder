@@ -21,7 +21,6 @@ import {
   PROPOSAL_ID_DETAIL_KEY,
   PROPOSED_BY_DETAIL_KEY,
   diffOrgSettings,
-  isProposableOrgSetting,
   isValidOrgSettingValue,
   orgSettingRequests,
   orgSettingSpec,
@@ -86,7 +85,7 @@ describe('the allowlist itself', () => {
   it('exposes every entry as a key, with no duplicates', () => {
     expect(ORG_SETTING_PROPOSAL_KEYS).toHaveLength(ORG_SETTING_PROPOSAL_ALLOWLIST.length);
     expect(new Set(ORG_SETTING_PROPOSAL_KEYS).size).toBe(ORG_SETTING_PROPOSAL_KEYS.length);
-    for (const key of ORG_SETTING_PROPOSAL_KEYS) expect(isProposableOrgSetting(key)).toBe(true);
+    for (const key of ORG_SETTING_PROPOSAL_KEYS) expect(orgSettingSpec(key)).toBeDefined();
   });
 
   it('is exactly the audited set — a new entry must be added deliberately', () => {
@@ -122,7 +121,7 @@ describe('the allowlist itself', () => {
     expect(ORG_SETTING_PROPOSAL_EXCLUSIONS.length).toBeGreaterThan(0);
     for (const exclusion of ORG_SETTING_PROPOSAL_EXCLUSIONS) {
       expect(exclusion.why.length).toBeGreaterThan(10);
-      expect(isProposableOrgSetting(exclusion.field)).toBe(false);
+      expect(orgSettingSpec(exclusion.field)).toBeUndefined();
     }
   });
 });
@@ -233,7 +232,7 @@ describe('pickAllowed', () => {
 
   it('has no spec for a key it does not know', () => {
     expect(orgSettingSpec('organization.mfaPolicy')).toBeUndefined();
-    expect(isProposableOrgSetting('organization.mfaPolicy')).toBe(false);
+    expect(orgSettingSpec('organization.mfaPolicy')).toBeUndefined();
   });
 });
 

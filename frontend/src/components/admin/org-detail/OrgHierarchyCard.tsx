@@ -116,16 +116,20 @@ function MoveOrganizationDialog({ org, onClose, onMoved }: {
     ? `Make ${org.name} a top-level organization`
     : `Move ${org.name} under ${parent?.name ?? 'the selected organization'}`;
 
+  const moved = () => {
+    toast.success(destination === 'top' ? `${org.name} is now top-level` : `${org.name} moved under ${parent?.name}`);
+    onMoved();
+  };
   // A `useMutation`: the dialog stays locked (Move and Cancel) until the move
   // lands, so a second click cannot open another step-up and move it twice.
   const move = useMutation({
     fn: (stepUpToken: string) => api.moveOrganization(org.id, target, stepUpToken),
     errorFallback: 'Failed to move the organization',
     invalidates: ['organizations'],
-    onSuccess: () => {
-      toast.success(destination === 'top' ? `${org.name} is now top-level` : `${org.name} moved under ${parent?.name}`);
-      onMoved();
-    },
+    onSuccess: moved,
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the write: finish here as a direct one does.
+    onStepUpResumed: moved,
     onError: (_err, message) => setError(message),
   });
   const execute = async (stepUpToken: string) => {

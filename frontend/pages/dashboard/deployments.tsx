@@ -16,7 +16,7 @@ import { formatError } from '@/lib/constants';
 import { LoadingPage } from '@/components/ui/Loading';
 import { DashboardLayout } from '@/components/ui/DashboardLayout';
 import { RoleBanner } from '@/components/ui/RoleBanner';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, type BadgeColor } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { DataTable, type Column } from '@/components/ui/DataTable';
@@ -49,7 +49,37 @@ const REGISTRY_MAX_PAGES = 50;
  *  - `orphaned` — no config with that id exists (config deleted out-of-band),
  *                 so the registry row points at a stack with no definition.
  */
-type DriftStatus = 'synced' | 'renamed' | 'orphaned' | 'unknown';
+interface DriftMeta {
+  /** Badge and filter label. */
+  label: string;
+  color: BadgeColor;
+  /** Sort rank for the Status column: most-actionable first when ascending. */
+  rank: number;
+  /** Drifted from its definition: what the banner and "Needs attention" count. */
+  drifted: boolean;
+  /** Tooltip saying why, when the status needs explaining. */
+  why?: (r: DeploymentRow) => string;
+}
+
+/** In filter-menu order. */
+const DRIFT_STATUS = {
+  synced: { label: 'In sync', color: 'green', rank: 3, drifted: false },
+  renamed: {
+    label: 'Name drift', color: 'yellow', rank: 1, drifted: true,
+    why: (r) => `Config renamed since deploy (now "${r.currentName}")`,
+  },
+  orphaned: {
+    label: 'Orphaned', color: 'red', rank: 0, drifted: true,
+    why: () => 'No matching pipeline configuration — the config was deleted after this deployment was registered.',
+  },
+  unknown: {
+    label: 'Unknown', color: 'gray', rank: 2, drifted: false,
+    why: () => "Couldn't load current pipeline configs to compare — drift is unknown, not necessarily out of sync.",
+  },
+} satisfies Record<'synced' | 'renamed' | 'orphaned' | 'unknown', DriftMeta>;
+type DriftStatus = keyof typeof DRIFT_STATUS;
+const driftMeta = (r: DeploymentRow): DriftMeta => DRIFT_STATUS[r.drift];
+const isDrifted = (r: DeploymentRow): boolean => driftMeta(r).drifted;
 
 interface DeploymentRow extends PipelineDeployment {
   drift: DriftStatus;
@@ -58,25 +88,19 @@ interface DeploymentRow extends PipelineDeployment {
 
 // Drift-status filter options. "Needs attention" bundles the two actionable
 // states (renamed + orphaned) — the drift banner's quick-filter targets it.
-type DriftFilter = 'all' | 'drifted' | 'synced' | 'renamed' | 'orphaned' | 'unknown';
+type DriftFilter = 'all' | 'drifted' | DriftStatus;
 const DRIFT_FILTERS: Array<{ label: string; value: DriftFilter }> = [
   { label: 'All statuses', value: 'all' },
   { label: 'Needs attention', value: 'drifted' },
-  { label: 'In sync', value: 'synced' },
-  { label: 'Name drift', value: 'renamed' },
-  { label: 'Orphaned', value: 'orphaned' },
-  { label: 'Unknown', value: 'unknown' },
+  ...(Object.keys(DRIFT_STATUS) as DriftStatus[]).map((value) => ({ label: DRIFT_STATUS[value].label, value })),
 ];
-
-// Sort ordering for the Status column: most-actionable first when ascending.
-const DRIFT_RANK: Record<DriftStatus, number> = { orphaned: 0, renamed: 1, unknown: 2, synced: 3 };
 
 // Client-side sort accessors (the registry endpoint doesn't sort server-side,
 // and drift is a derived field, so sorting happens over the full fetched set).
 const byLastDeployed = (r: DeploymentRow): number => (r.lastDeployed ? new Date(r.lastDeployed).getTime() : 0);
 const SORT_ACCESSORS: Record<string, (r: DeploymentRow) => string | number> = {
   name: (r) => (r.pipelineName || '').toLowerCase(),
-  drift: (r) => DRIFT_RANK[r.drift],
+  drift: (r) => driftMeta(r).rank,
   region: (r) => (r.region || '').toLowerCase(),
   stack: (r) => (r.stackName || '').toLowerCase(),
   lastDeployed: byLastDeployed,
@@ -169,7 +193,7 @@ export default function DeploymentsPage() {
 
   // Only real drift (renamed/orphaned) counts — 'unknown' means we couldn't
   // verify, so it must not inflate the count or trigger the reconcile banner.
-  const driftCount = useMemo(() => deploymentRows.filter((r) => r.drift === 'renamed' || r.drift === 'orphaned').length, [deploymentRows]);
+  const driftCount = useMemo(() => deploymentRows.filter(isDrifted).length, [deploymentRows]);
 
   // ── Filters (client-side) ──
   const [search, setSearch] = useState('');
@@ -188,7 +212,7 @@ export default function DeploymentsPage() {
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return deploymentRows.filter((r) => {
-      if (driftFilter === 'drifted' && !(r.drift === 'renamed' || r.drift === 'orphaned')) return false;
+      if (driftFilter === 'drifted' && !isDrifted(r)) return false;
       if (driftFilter !== 'all' && driftFilter !== 'drifted' && r.drift !== driftFilter) return false;
       if (!q) return true;
       return (r.pipelineName || '').toLowerCase().includes(q)
@@ -224,7 +248,7 @@ export default function DeploymentsPage() {
     () => buildListSummary(pageRows, total, {
       noun: 'deployment',
       isLoading: loading,
-      flags: [{ label: 'needs attention', pred: (r) => r.drift === 'renamed' || r.drift === 'orphaned' }],
+      flags: [{ label: 'needs attention', pred: isDrifted }],
     }),
     [pageRows, total, loading],
   );
@@ -287,30 +311,11 @@ export default function DeploymentsPage() {
     {
       id: 'drift',
       header: 'Status',
-      sortValue: (r) => DRIFT_RANK[r.drift],
+      sortValue: (r) => driftMeta(r).rank,
       render: (r) => {
-        if (r.drift === 'orphaned') {
-          return (
-            <span className="inline-flex items-center gap-1" title="No matching pipeline configuration — the config was deleted after this deployment was registered.">
-              <Badge color="red">Orphaned</Badge>
-            </span>
-          );
-        }
-        if (r.drift === 'renamed') {
-          return (
-            <span className="inline-flex items-center gap-1" title={`Config renamed since deploy (now "${r.currentName}")`}>
-              <Badge color="yellow">Name drift</Badge>
-            </span>
-          );
-        }
-        if (r.drift === 'unknown') {
-          return (
-            <span className="inline-flex items-center gap-1" title="Couldn't load current pipeline configs to compare — drift is unknown, not necessarily out of sync.">
-              <Badge color="gray">Unknown</Badge>
-            </span>
-          );
-        }
-        return <Badge color="green">In sync</Badge>;
+        const { label, color, why } = driftMeta(r);
+        const badge = <Badge color={color}>{label}</Badge>;
+        return why ? <span className="inline-flex items-center gap-1" title={why(r)}>{badge}</span> : badge;
       },
     },
     {

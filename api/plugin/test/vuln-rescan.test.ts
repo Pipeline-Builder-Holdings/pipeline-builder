@@ -243,6 +243,26 @@ describe('rescanAllPlugins — (a) tenant plugin rows', () => {
     expect(mockSetGauge).toHaveBeenCalledWith('plugin_vuln_rescan_plugins', { state: 'total' }, 2);
   });
 
+  it('REGRESSION: a version re-uploaded while its old image was scanned keeps the new image\'s scan facts', async () => {
+    plugin('1');
+    const fresh = summary([]);
+    mockScanPluginImage.mockImplementation(async () => {
+      // The overwrite build lands mid-scan: new digest, its own clean scan.
+      Object.assign(pluginRow('1'), { imageDigest: DIGEST('f'), scanSummary: fresh, vulnCritical: 0 });
+      return scanned(scan(1, 0, { criticalFixable: 1, findings: [finding('CVE-1')] }));
+    });
+
+    const r = await rescan.rescanAllPlugins();
+
+    expect(pluginRow('1')).toMatchObject({ imageDigest: DIGEST('f'), vulnCritical: 0, scanFlaggedAt: null });
+    expect(pluginRow('1').scanSummary).toBe(fresh);
+    // Nothing is said about an image the version no longer has.
+    expect(r).toMatchObject({ failed: 0, flagged: 0, newCriticalOrHigh: 0 });
+    expect(mockRecordAudit).not.toHaveBeenCalled();
+    expect(mockSyncVersionExposures).not.toHaveBeenCalled();
+    expect(mockNotifyRescanFindings).not.toHaveBeenCalled();
+  });
+
   it('skips deleted and image-less rows, and pages by id', async () => {
     plugin('del', { deletedAt: new Date() });
     plugin('noimg', { imageDigest: null });

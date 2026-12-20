@@ -39,16 +39,13 @@ import { AI_KEY_PROVIDER_IDS, createLogger, errorMessage } from '@pipeline-build
 import { toOrgId } from '../helpers/org-id.js';
 import { Organization, UserTotp } from '../models/index.js';
 import OrgIdpConfig from '../models/org-idp-config.js';
-import SamlSpKey from '../models/saml-sp-key.js';
+import SamlSpKey, { SAML_SP_SECRET_CONTEXT } from '../models/saml-sp-key.js';
 import { secretOpens, unwrapEncrypted, wrapEncrypted } from '../utils/secret-blob.js';
 
 const logger = createLogger('secret-reencrypt');
 
 /** The org-key providers (catalog-derived) whose stored keys this re-wraps. */
 const AI_PROVIDERS = AI_KEY_PROVIDER_IDS;
-
-/** Encryption context the SAML SP keys are wrapped under (services/saml-sp-keys.ts). */
-const SAML_SP_SECRET_CONTEXT = 'saml-sp-keys';
 
 interface CapturedSecrets {
   /** Provider name → plaintext API key. */

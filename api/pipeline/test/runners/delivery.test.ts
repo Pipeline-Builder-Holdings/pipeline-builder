@@ -6,9 +6,9 @@
 import { describe, expect, it } from '@jest/globals';
 import { RUNNER_API_ERROR_CODES, RUNNER_DELIVERY_FAILURE_CLASSES, RUNNER_ERROR_CODES, RUNNER_ERRORS, RUNNER_REPLY_ERROR_CODES, runnerErrorStatus } from '@pipeline-builder/api-core/pipeline-runners';
 import { DELIVERY_METRIC_CODES, deliverPush, deliveryCodeLabel, interpretReply, primeRunnerMetrics } from '../../src/runners/delivery.js';
-import { verifyEdDsaJws } from '../../src/runners/jws.js';
 import { RunnerRouteError } from '../../src/runners/routing.js';
 import { claimsOf, reply, runnerRow, testDeps, URL_A } from '../helpers/runner-fakes.js';
+import { verifyEdDsaJws } from '../helpers/verify-jws.js';
 
 describe('interpretReply', () => {
   it.each([

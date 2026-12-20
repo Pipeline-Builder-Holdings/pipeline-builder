@@ -39,14 +39,14 @@ import { recordPluginUse } from '../services/tidy/usage.js';
  * state never refuses a lookup — it only makes the answer louder.
  */
 export type LookupWarning =
-  | { code: 'PLUGIN_DEPRECATED' | 'PLUGIN_YANKED' | 'PLUGIN_SHADOWS_LISTING' | 'PLUGIN_SECRETS_WITHHELD' | 'LISTING_UNMAINTAINED' | 'PLUGIN_ADVISORY' | 'PLUGIN_TIDY_DEACTIVATED'; severity: VulnSeverity; message: string }
+  | { code: keyof typeof WARNING_SEVERITY; severity: VulnSeverity; message: string }
   /** A managed toolchain release's standing (yanked / deprecated / inactive / never promoted). */
   | { code: `TOOLCHAIN_${string}`; severity: VulnSeverity; message: string }
   | VulnUpgradeAvailableWarning
   | VulnWarning;
 
 /** How loud each non-vulnerability lookup warning is. */
-const WARNING_SEVERITY: Record<string, VulnSeverity> = {
+const WARNING_SEVERITY = {
   PLUGIN_YANKED: 'warning',
   PLUGIN_DEPRECATED: 'warning',
   LISTING_UNMAINTAINED: 'warning',
@@ -54,11 +54,11 @@ const WARNING_SEVERITY: Record<string, VulnSeverity> = {
   PLUGIN_SHADOWS_LISTING: 'info',
   PLUGIN_SECRETS_WITHHELD: 'info',
   PLUGIN_TIDY_DEACTIVATED: 'warning',
-};
+} as const satisfies Record<string, VulnSeverity>;
 
 /** A resolution warning with its severity (the resolver's own carry none, or the flag's). */
 function graded(w: { code: string; message: string; severity?: VulnSeverity }): LookupWarning {
-  return { ...w, severity: w.severity ?? WARNING_SEVERITY[w.code] ?? 'info' } as LookupWarning;
+  return { ...w, severity: w.severity ?? (WARNING_SEVERITY as Partial<Record<string, VulnSeverity>>)[w.code] ?? 'info' } as LookupWarning;
 }
 
 /** The loudest severity of a lookup's warnings (null when it has none). */
@@ -113,14 +113,14 @@ export function lookupWarnings(plugin: {
   if (isYankedVersion(plugin)) {
     warnings.push({
       code: 'PLUGIN_YANKED',
-      severity: 'warning',
+      severity: WARNING_SEVERITY.PLUGIN_YANKED,
       message: `Plugin ${ref} is yanked${plugin.yankReason ? `: ${plugin.yankReason}` : ''}. It resolves only because it is pinned exactly; move to a supported version.`,
     });
   }
   if (isDeprecatedVersion(plugin)) {
     warnings.push({
       code: 'PLUGIN_DEPRECATED',
-      severity: 'warning',
+      severity: WARNING_SEVERITY.PLUGIN_DEPRECATED,
       message: `Plugin ${ref} is deprecated${plugin.deprecationMessage ? `: ${plugin.deprecationMessage}` : ''}.`,
     });
   }
@@ -152,7 +152,7 @@ function tidyDeactivatedWarning(plugin: { name: string; version: string; tidyDea
   const since = plugin.tidyDeactivatedAt ? ` on ${new Date(plugin.tidyDeactivatedAt).toISOString().slice(0, 10)}` : '';
   return {
     code: 'PLUGIN_TIDY_DEACTIVATED',
-    severity: 'warning',
+    severity: WARNING_SEVERITY.PLUGIN_TIDY_DEACTIVATED,
     message: `Plugin ${plugin.name}@${plugin.version} was deactivated by automatic tidying${since} because nothing used it. `
       + 'It resolves only because it is pinned exactly, and this use restarts its clock; move to a supported version, or ask its owner to Keep it.',
   };
@@ -376,7 +376,7 @@ const respondWithSinglePlugin = async (
         if (listing) {
           warnings.push({
             code: 'PLUGIN_SHADOWS_LISTING',
-            severity: 'info',
+            severity: WARNING_SEVERITY.PLUGIN_SHADOWS_LISTING,
             message: `Your organization's plugin ${result.name} shadows the Official listing ${listing.publisher}/${listing.name}. `
               + `Reference it with publisher: ${listing.publisher} to use the listing instead.`,
           });

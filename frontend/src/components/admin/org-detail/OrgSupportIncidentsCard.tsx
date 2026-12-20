@@ -19,6 +19,8 @@ import { formatError } from '@/lib/constants';
 /** What the audit row keeps of a note (the route trims and slices to 500). */
 const NOTE_MAX = 500;
 
+type GrantResult = NonNullable<Awaited<ReturnType<typeof api.grantSupportIncidents>>['data']>;
+
 /**
  * Grant one-time support incidents to an org's account: a single support case
  * each, for an org with no support contact to open one against. A concession
@@ -41,6 +43,15 @@ export function OrgSupportIncidentsCard({ org }: { org: OrganizationDetail }) {
   // resubmit of the SAME grant reuses its key; an edited grant gets a new one.
   const keyRef = useRef<{ count: number; note: string; key: string } | null>(null);
 
+  const granted = (data: GrantResult, body: SupportIncidentGrant) => {
+    const where = data.accountOrgId !== org.id ? ` Held by the account root ${data.accountOrgId}.` : '';
+    setResult(data.duplicate
+      ? `Already granted: nothing new was added. Balance is ${data.balance}.${where}`
+      : `Granted ${body.count} ${body.count === 1 ? 'incident' : 'incidents'}. Balance is now ${data.balance}.${where}`);
+    keyRef.current = null;
+    setCount('1');
+    setNote('');
+  };
   const grant = useMutation({
     fn: async (body: SupportIncidentGrant, stepUpToken: string) => {
       const res = await api.grantSupportIncidents(org.id, body, stepUpToken);
@@ -49,14 +60,12 @@ export function OrgSupportIncidentsCard({ org }: { org: OrganizationDetail }) {
     },
     scopeKey: org.id,
     formatError: (e) => (e instanceof MfaRequiredError ? '' : formatError(e, 'Could not grant incidents')),
-    onSuccess: (data, body) => {
-      const where = data.accountOrgId !== org.id ? ` Held by the account root ${data.accountOrgId}.` : '';
-      setResult(data.duplicate
-        ? `Already granted: nothing new was added. Balance is ${data.balance}.${where}`
-        : `Granted ${body.count} ${body.count === 1 ? 'incident' : 'incidents'}. Balance is now ${data.balance}.${where}`);
-      keyRef.current = null;
-      setCount('1');
-      setNote('');
+    onSuccess: granted,
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the write: finish here as a direct one does.
+    onStepUpResumed: (replay, body) => {
+      const { data } = replay as Awaited<ReturnType<typeof api.grantSupportIncidents>>;
+      if (data) granted(data, body);
     },
   });
 

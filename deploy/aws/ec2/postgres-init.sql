@@ -927,7 +927,7 @@ CREATE TRIGGER update_dashboards_modtime
 -- ============================================================================
 -- Materialized into a Prometheus rule_files YAML via the platform endpoint
 -- GET /api/observability/alert-rules/materialized.yml. Tenancy gate: the
--- API rejects expressions that don't substring-contain org_id="<orgId>".
+-- API parses the PromQL and injects the org_id="<orgId>" matcher.
 CREATE TABLE IF NOT EXISTS org_alert_rules (    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id VARCHAR(255) NOT NULL,
     created_by TEXT NOT NULL,

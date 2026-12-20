@@ -215,7 +215,7 @@ export function newScanFindings(
 export const SCAN_FLAG_TOP_FINDINGS = 10;
 
 /** Lookup / resolution warning code for a flagged version. */
-export const VULN_FLAGGED_WARNING = 'VULN_FLAGGED';
+const VULN_FLAGGED_WARNING = 'VULN_FLAGGED';
 
 /**
  * `PLUGIN_VULN_MAX_FINDINGS`: the platform floor — a version with MORE gated
@@ -233,7 +233,7 @@ export function pluginVulnMaxFindings(): number {
  * itemizes (Medium/Low are counted, never listed), and a floor can only gate on
  * findings it can name, waive and report.
  */
-export const PLUGIN_VULN_FAIL_ON_LEVELS = ['critical', 'high'] as const;
+const PLUGIN_VULN_FAIL_ON_LEVELS = ['critical', 'high'] as const;
 export type PluginVulnFailOn = typeof PLUGIN_VULN_FAIL_ON_LEVELS[number];
 
 /**
@@ -458,7 +458,7 @@ export interface VulnWaiver {
 }
 
 /** The `plugin` of a fleet-wide waiver. Advisory ids only — see VulnWaiver. */
-export const WAIVE_ALL_PLUGINS = '*';
+const WAIVE_ALL_PLUGINS = '*';
 
 /**
  * An advisory id as scanners report it (CVE, GHSA, Go vulndb, PyPA, RustSec).

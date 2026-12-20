@@ -24,7 +24,7 @@ import { validateTemplateDraft } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
 import { checkDraft, checkPipelineDraft, pipelineAttributes, pluginAttributes } from './compliance.js';
-import { DownstreamError } from '../downstream-error.js';
+import { DownstreamError, PeerTransportError } from '../downstream-error.js';
 import type { ServiceClient } from '../internal-http.js';
 import { ASK_MAX_TURN_GENERATIONS } from '../model.js';
 import { ASK_PROVENANCE, declined, type DeclinedProposal, type ProposalKind } from '../proposals.js';
@@ -159,14 +159,14 @@ export function createTools(deps: AgentToolDeps): ToolSet {
   /**
    * Whether a failed delegated call is one its peer KEPT the slot for: the model
    * answered unusably (502 `AI_OUTPUT_INVALID`), or the request was sent and then
-   * cut off — our timeout (internal-http's status-only `-> timeout`) or the
+   * cut off — our timeout (internal-http's `timeout` transport error) or the
    * turn's own end (its signal aborted). A peer's refusal before generating is
    * not (see `DelegatedSettlement`).
    */
   const keptSettlement = (err: unknown): DelegatedSettlement | undefined => {
     if (err instanceof DownstreamError) return err.status === 502 && err.code === ErrorCode.AI_OUTPUT_INVALID ? 'unusable' : undefined;
     if (abortSignal?.aborted) return 'cut-off';
-    return err instanceof Error && / -> timeout$/.test(err.message) ? 'cut-off' : undefined;
+    return err instanceof PeerTransportError && err.kind === 'timeout' ? 'cut-off' : undefined;
   };
 
   /**
