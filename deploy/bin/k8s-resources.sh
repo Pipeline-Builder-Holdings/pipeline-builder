@@ -35,6 +35,15 @@
 . "$(dirname "${BASH_SOURCE[0]}")/platform-model.sh"
 
 ISTIO_VERSION="${ISTIO_VERSION:-1.30.3}"
+# Registry the mesh images (pilot, proxyv2, ztunnel, install-cni) are pulled
+# from. istioctl defaults to registry.istio.io, which began refusing anonymous
+# pulls (403 on its token endpoint) in December 2026: every node added after
+# that could not start ztunnel/istio-cni or the waypoint, so mesh traffic from
+# its pods failed. Docker Hub's istio/ namespace serves the same images
+# (digests verified identical for 1.30.3-distroless). Anonymous Docker Hub
+# pulls are rate limited per source IP, which a cluster's node count stays well
+# under. Override for a mirror.
+ISTIO_HUB="${ISTIO_HUB:-docker.io/istio}"
 GATEWAY_API_VERSION="${GATEWAY_API_VERSION:-v1.3.0}"
 KEDA_VERSION="${KEDA_VERSION:-2.20.2}"
 # SHA-256 of the release manifests applied below, for exactly the versions
@@ -560,6 +569,7 @@ pb_install_istio_ambient() {
   local _rollout="${PB_MESH_ROLLOUT_TIMEOUT:-120s}"
   pb_as_owner istioctl install --skip-confirmation \
     --set profile=ambient \
+    --set "hub=${ISTIO_HUB}" \
     "$@" \
     --set values.cni.ambient.reconcileIptablesOnStartup=true \
     --set values.cni.ambient.dnsCapture=true \
