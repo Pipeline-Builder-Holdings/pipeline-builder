@@ -39,6 +39,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=common.sh
 . "$SCRIPT_DIR/common.sh"
+# shellcheck source=image-fingerprint.sh
+. "$SCRIPT_DIR/image-fingerprint.sh"
 DEPLOY_TARGET="${DEPLOY_TARGET:-docker}"
 NAMESPACE="${NAMESPACE:-pipeline-builder}"
 # crane is handed a live deploy-bootstrap JWT and push access to the in-cluster
@@ -393,9 +395,11 @@ _push_k8s_tar() {
 # -----------------------------------------------------------------------
 # Batches all manifest-existence checks into one pod (or one docker
 # sidecar for docker), so re-runs against an already-populated registry
-# skip the per-image push entirely. Set FORCE_PUSH=true to bypass the
-# check and re-push everything (useful after rebuilding a base image
-# without bumping its tag).
+# skip the per-image push entirely. A tag is skipped only when the registry
+# copy has the SAME content as the local build (image-fingerprint.sh: layers +
+# runtime config) — the bases keep their tag across rebuilds, so a rebuilt base
+# (a security fix) is re-pushed without anyone remembering FORCE_PUSH. Set
+# FORCE_PUSH=true to bypass the check and re-push everything regardless.
 FORCE_PUSH="${FORCE_PUSH:-false}"
 
 # Compose the list of remotes we'd push so the check pod can iterate.
@@ -404,12 +408,15 @@ for _tag in "${BASE_TAGS[@]}"; do
   _remotes_to_check+=("${REGISTRY_HOST}/library/${_tag}")
 done
 
-# Build the existence-check shell snippet — prints "<remote> <digest>" on a
-# line if `crane digest` succeeds, silent otherwise. Shared by both
-# the local and k8s transports below.
+# Build the existence-check shell snippet — prints "<remote> <digest> <config>"
+# on a line if `crane digest` succeeds, silent otherwise; <config> is the image
+# config blob (one line of JSON; empty when it cannot be read, which reads as
+# "content unknown" and re-pushes). Shared by both the local and k8s transports
+# below. No backslashes or double quotes beyond the ones the k8s transport
+# JSON-escapes: the snippet is embedded in a pod override.
 _build_check_cmd() {
   # shellcheck disable=SC2016
-  printf 'for img in %s; do d=$(crane --insecure digest "$img" 2>/dev/null) && echo "$img $d"; done' \
+  printf 'for img in %s; do if d=$(crane --insecure digest "$img" 2>/dev/null); then c=$(crane --insecure config "$img" 2>/dev/null); echo "$img $d $c"; fi; done' \
     "$(printf '%s ' "${_remotes_to_check[@]}")"
 }
 
@@ -485,6 +492,14 @@ _already_exists() {
 _remote_digest() {
   printf '%s\n' "$EXISTING_REMOTES" | awk -v r="$1" '$1 == r { print $2; exit }'
 }
+# The content fingerprint of an existing remote ("" when absent or unreadable).
+# `read` keeps the rest of the line (the config JSON) verbatim after two fields.
+_remote_fingerprint() {
+  local _r _d _c
+  while read -r _r _d _c; do
+    if [ "$_r" = "$1" ]; then printf '%s' "$_c" | pb_registry_config_fingerprint; return 0; fi
+  done <<< "$EXISTING_REMOTES"
+}
 
 # -----------------------------------------------------------------------
 # Main push loop
@@ -503,9 +518,10 @@ for _tag in "${BASE_TAGS[@]}"; do
   fi
   _remote="${REGISTRY_HOST}/library/${_tag}"
 
-  # Idempotency short-circuit: skip if the tag already exists at the
-  # remote. Set FORCE_PUSH=true to re-push (e.g. after rebuilding the
-  # base image without bumping its tag).
+  # Idempotency short-circuit: skip only when the remote already holds this
+  # exact content (immutable: this exact digest; otherwise: the same layers +
+  # runtime config, see image-fingerprint.sh). FORCE_PUSH=true re-pushes a
+  # mutable tag regardless.
   if [ "$PUSH_IMMUTABLE" = true ] && _already_exists "$_remote"; then
     _have="$(_remote_digest "$_remote")"
     if [ "$_have" = "$PUSH_IMMUTABLE_DIGEST" ]; then
@@ -519,8 +535,17 @@ for _tag in "${BASE_TAGS[@]}"; do
     exit 1
   fi
   if _already_exists "$_remote"; then
-    echo "  = $_tag already in registry (skipping; FORCE_PUSH=true to override)"
-    continue
+    _want="$(pb_local_image_fingerprint "$_tag")"
+    _have="$(_remote_fingerprint "$_remote")"
+    if [ -n "$_want" ] && [ "$_want" = "$_have" ]; then
+      echo "  = $_tag already in registry with this content (skipping; FORCE_PUSH=true to override)"
+      continue
+    fi
+    if [ -z "$_want" ] || [ -z "$_have" ]; then
+      echo "  ~ $_tag is in the registry but its content could not be compared — re-pushing"
+    else
+      echo "  ~ $_tag in the registry differs from this build — re-pushing"
+    fi
   fi
 
   # Sign a fresh JWT per image — the platform token TTL (PUSH_JWT_TTL, default

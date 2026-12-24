@@ -11,8 +11,9 @@
 # minikube and ec2 all call it (see each target's bin/setup.sh / startup.sh).
 # It lives in deploy/bin — always in the provision sparse-checkout — so those
 # targets stop hand-rolling near-identical openssl blocks. eks does NOT use it:
-# it generates an ephemeral 2048-bit pair inline (deploy/aws/eks/bin/setup.sh),
-# which goes straight into a Secret and is discarded with the temp dir.
+# it keeps the pair only in registry-token-secret, never on the operator's disk —
+# pb_registry_keypair (k8s-resources.sh) generates a 2048-bit pair on the first
+# deploy and carries the Secret's pair over on every re-run.
 #
 #   jwt-keys.sh [cert_dir] [--force]
 #

@@ -154,6 +154,16 @@ actually needs, and it gives EKS the `startup.sh` the EC2 and minikube targets
 already have. It does not run `init-platform.sh` or the smoke checks; both are
 separate scripts and neither follows from re-applying config.
 
+Re-running phase 4 against a live cluster is safe for the running pods. The
+namespace is created only when missing, so the labels `k8s/namespace.yaml` sets
+(including `istio.io/dataplane-mode: ambient`, which STRICT mTLS depends on) are
+never stripped. The image-registry token keypair is carried over from the
+existing `registry-token-secret` instead of being regenerated: registry and
+image-registry mount it by `subPath`, which a running pod never refreshes, so a
+new pair would only reach the next pod to start and that pod's registry calls
+would fail. To change the keypair, follow the
+[rotation runbook](runbooks/secret-rotation.md#image-registry-signing-key).
+
 ---
 
 ## Service mesh (Istio ambient)
@@ -1049,8 +1059,11 @@ PARALLEL_JOBS=2 bash bin/init-platform.sh docker
 PLUGIN_BUILD_STRATEGY=prebuilt FORCE_REBUILD=true bash bin/init-platform.sh ec2
 
 # Force a from-scratch rebuild of the base images AND the CodeBuild bootstrap
-# image, bypassing the docker-cache / registry-tag skips (equivalent to
-# FORCE_REBUILD=true plus --force/FORCE_PUSH on the bootstrap build)
+# image, bypassing the docker-cache / registry skips (equivalent to
+# FORCE_REBUILD=true plus --force/FORCE_PUSH on the bootstrap build).
+# Not needed just to publish a rebuilt base: a base whose registry copy has
+# different content (layers or runtime config) is re-pushed on any run; only an
+# identical copy is skipped.
 bash bin/init-platform.sh --force ec2
 
 # Clean up plugin.zip and image.tar after upload (reclaim disk space)

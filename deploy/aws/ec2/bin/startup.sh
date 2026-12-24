@@ -297,7 +297,8 @@ echo "  Istio ambient installed (istiod + ztunnel + istio-cni). Recommend t3.xla
 # -- Namespace + ConfigMap + Secrets ------------------------------------------
 
 log "Creating namespace + secrets + configmaps"
-pb_kube_apply create namespace "$NAMESPACE"
+# Create-if-missing, never a re-apply: see pb_ensure_namespace (k8s-resources.sh).
+pb_ensure_namespace "$NAMESPACE"
 
 # app-env ConfigMap from .env. The plugin service uses a rootless buildkitd
 # sidecar (single build path — no strategy switch).

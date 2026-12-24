@@ -1,6 +1,6 @@
 // GENERATED FROM docs/deploy-operations.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 2f8691c22a358bf9b9c08c8acf1533d5d91ad2bc74ab81679fe5d4c2362f64b3
+// SOURCE-SHA256: 56f91118e6924f5331e10e2a113a3843b33c53105c2932433ccae11a7c5937b2
 // SPDX-License-Identifier: Apache-2.0
 import { Wrench } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -366,7 +366,7 @@ export const deployOperationsTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Registry signing keypair (jwt-keys.sh). Rotate via a two-cert trust bundle, new cert first, so in-flight registry tokens keep verifying: full procedure. Nothing to re-issue — CodeBuild presents a registry:push service-account key, and the signing keypair only affects the tokens image-registry mints."
+            "Registry signing keypair (jwt-keys.sh; on eks it lives only in registry-token-secret, generated on the first deploy and carried over by every re-run, so a re-deploy never rotates it by accident). Rotate via a two-cert trust bundle, new cert first, so in-flight registry tokens keep verifying: full procedure. Nothing to re-issue — CodeBuild presents a registry:push service-account key, and the signing keypair only affects the tokens image-registry mints."
           ]
         },
         {

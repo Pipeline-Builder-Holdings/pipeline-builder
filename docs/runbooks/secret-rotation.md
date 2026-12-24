@@ -751,6 +751,12 @@ leaf that must match the signing key; image-registry refuses to start otherwise
 minting tokens nothing can verify. While both certs are trusted,
 `secret_rotation_previous_set{secret="REGISTRY_TOKEN_CERTIFICATE"}` is 1.
 
+A re-deploy does not interfere with a rotation in progress: eks `setup.sh` /
+`startup.sh` carry `registry-token-secret` over as it is (the two-cert bundle
+included), and the other targets reuse the files under `certs/`. The
+re-deploy also never rotates the keypair on its own; it refuses to run if the
+Secret holds a key that does not match its first certificate.
+
 **Steps** (k8s; the docker target is the same with files under
 `deploy/local/docker/certs/`)
 

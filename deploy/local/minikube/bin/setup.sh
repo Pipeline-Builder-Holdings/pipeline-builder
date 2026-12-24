@@ -366,7 +366,8 @@ echo "  Istio ambient installed (istiod + ztunnel + istio-cni in istio-system)"
 # -- Namespace + Secrets + ConfigMaps -----------------------------------------
 
 log "Creating namespace + secrets + configmaps"
-pb_kube_apply create namespace "$NAMESPACE"
+# Create-if-missing, never a re-apply: see pb_ensure_namespace (k8s-resources.sh).
+pb_ensure_namespace "$NAMESPACE"
 
 # RESTRICTED expansion: ONLY ${PLATFORM_FRONTEND_URL} (the sole intentional
 # reference, in OAUTH_CALLBACK_BASE_URL). An unrestricted envsubst would treat a
