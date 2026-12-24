@@ -302,6 +302,15 @@ describe('toolchain pins', () => {
     expect(res).toContain('GATEWAY_API_VERSION="${GATEWAY_API_VERSION:-v1.3.0}"');
   });
 
+  it('pulls the mesh images from Docker Hub, not registry.istio.io (which refuses anonymous pulls)', () => {
+    const res = read('deploy/bin/k8s-resources.sh');
+    expect(res).toContain('ISTIO_HUB="${ISTIO_HUB:-docker.io/istio}"');
+    const fn = res.slice(res.indexOf('pb_install_istio_ambient() {'), res.indexOf('pb_lean_filter() {'));
+    expect(fn).toContain('--set "hub=${ISTIO_HUB}"');
+    // Before "$@", so a caller's own --set hub=… (a mirror) still wins.
+    expect(fn.indexOf('--set "hub=${ISTIO_HUB}"')).toBeLessThan(fn.indexOf('"$@"'));
+  });
+
   it('applies the KEDA and Gateway API release manifests only after verifying their SHA-256', () => {
     const res = read('deploy/bin/k8s-resources.sh');
     expect(res).toMatch(/KEDA_MANIFEST_SHA256="\$\{KEDA_MANIFEST_SHA256:-[0-9a-f]{64}\}"/);
