@@ -31,7 +31,7 @@ version: 2.1
 jobs:
   create-and-deploy:
     docker:
-      - image: cimg/node:26.14 # pipeline-manager requires Node 26.14+
+      - image: cimg/node:26.15 # pipeline-manager requires Node 26.15+
     environment:
       # Any template in the catalog — see deploy/samples/templates/ for the ones
       # seeded by `load-templates.sh`.

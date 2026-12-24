@@ -19,9 +19,9 @@ RUN apt-retry-install build-essential
 # NODE_HOME is owned by the plugin user so `npm install -g` (e.g. a pipeline
 # installing pnpm/yarn) works non-root.
 ARG NODE_VERSION=26
-ARG NODE_BUILD=26.14.0
-ARG NODE_SHA256_AMD64=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1
-ARG NODE_SHA256_ARM64=99064162db575e6a4cf77a6c34ea278b41d535808078766ec6ebd833915e872b
+ARG NODE_BUILD=26.15.1
+ARG NODE_SHA256_AMD64=382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
+ARG NODE_SHA256_ARM64=47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420
 ENV NODE_HOME=/opt/node
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
@@ -60,7 +60,7 @@ RUN npm install -g "corepack@${COREPACK_VERSION}" && corepack --version
 # — inherited by every Node plugin, and fixable only by replacing npm.
 # 11.20.0 -> 11.21.3 (2026-11-25), the newest 11.x, which bundles undici 6.29.1
 # and brace-expansion 5.0.12. Same uid-1000-owned NODE_HOME as corepack above.
-# Node 26.14.0 (2026-11-30) itself bundles npm 11.21.3; the pin stays so the
+# Node 26.15.1 (2026-12-17) itself bundles npm 11.21.3; the pin stays so the
 # npm version is explicit and checked.
 # HELD at 11.x: npm 12 runs a dependency's install scripts only when it is on
 # the `allow-scripts` allowlist, so `npm install` / `npm ci` of a user project

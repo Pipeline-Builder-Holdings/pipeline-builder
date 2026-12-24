@@ -1,7 +1,7 @@
 # Base image pinned BY DIGEST (tag kept for readers): a re-pushed or
 # compromised tag cannot change what a release image is built from. Bump both
 # together (docker buildx imagetools inspect node:<ver>-slim).
-ARG NODE_IMAGE=node:26.14.0-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
+ARG NODE_IMAGE=node:26.15.1-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 # Go toolchain that BUILDS every tool below, pinned by digest like the runtime
 # base (docker buildx imagetools inspect golang:<ver>-alpine). Upstream release
 # binaries lag the Go security train badly — the prebuilt cosign v2.6.5 carried 3

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/pipeline-manager.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: ac1fd814c7071d3d895da88a7f5799fb80c614cca1dd32c82215178b74f37748
+// SOURCE-SHA256: 797335cf4c2b7256617be7067d48e821d83853d8a17ce5d8573f5981b2d9621c
 // SPDX-License-Identifier: Apache-2.0
 import { Terminal } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -337,7 +337,7 @@ export const cliReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Requires Node.js 26.14+ (any 26.14 patch or newer). The binary is exposed as pipeline-manager."
+          "content": "Requires Node.js 26.15+ (any 26.15 patch or newer). The binary is exposed as pipeline-manager."
         },
         {
           "type": "code",

@@ -29,7 +29,7 @@ platform's live catalog, so the template must already be loaded there
 
 ## What each job needs
 
-**Toolchain** (installed by every sample): Node >= 26.14, plus `pipeline-manager` and
+**Toolchain** (installed by every sample): Node >= 26.15, plus `pipeline-manager` and
 `aws-cdk` on `PATH` — `--deploy` shells out to `cdk deploy`. The instantiate step
 needs nothing extra — it runs through the same CLI.
 

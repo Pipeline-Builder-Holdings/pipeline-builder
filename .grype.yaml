@@ -22,7 +22,7 @@ ignore:
       name: python
       version: 3.14.10
       type: binary
-  # GHSA-25mm-r35j-6hgm — tar 7.5.22 inside npm 11 (the npm Node 26.14.0
+  # GHSA-25mm-r35j-6hgm — tar 7.5.22 inside npm 11 (the npm Node 26.15.1
   # bundles). Fixed only in npm 12, held deliberately: npm 12 skips dependency
   # install scripts, which breaks Cypress and users' postinstall steps. Same
   # advisory, same expiry as the platform's fleet-wide waiver. REMOVE when an

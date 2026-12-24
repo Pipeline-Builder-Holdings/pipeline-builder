@@ -242,7 +242,7 @@ project or organization: the platform reads its own record.
 npm install -g @pipeline-builder/pipeline-manager
 ```
 
-Requires **Node.js 26.14+** (any 26.14 patch or newer). The binary is exposed as `pipeline-manager`.
+Requires **Node.js 26.15+** (any 26.15 patch or newer). The binary is exposed as `pipeline-manager`.
 
 ```bash
 pipeline-manager --help            # global help
