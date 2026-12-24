@@ -1,6 +1,6 @@
 // GENERATED FROM docs/getting-started.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: e97b2b0e84d4ee5c9d3544f0cef6d2afa743a53d8193a6877bf28ffe1b317234
+// SOURCE-SHA256: 51b5555371c6e63af3db4050d76a807c02f75a2eeaeb9070b4b4602e6f8bda4a
 // SPDX-License-Identifier: Apache-2.0
 import { Rocket } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -139,7 +139,7 @@ export const gettingStartedTopic: HelpTopic = {
         },
         {
           "type": "note",
-          "content": "Prerequisites: Node.js 26.14 or newer. Deploying a pipeline locally also needs the AWS CDK CLI (cdk) on PATH; the CLI checks and tells you. See Prerequisites for local pipeline deploys."
+          "content": "Prerequisites: Node.js 26.15 or newer. Deploying a pipeline locally also needs the AWS CDK CLI (cdk) on PATH; the CLI checks and tells you. See Prerequisites for local pipeline deploys."
         }
       ],
       "anchor": "create-a-pipeline-from-the-cli"

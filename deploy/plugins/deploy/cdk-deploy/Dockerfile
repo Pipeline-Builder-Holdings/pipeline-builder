@@ -7,7 +7,7 @@
 # ca-certificates, gnupg, wget, unzip, zip, xz-utils + apt mirror swap +
 # retry hardening). Adds Node.js, Python, Docker CLI, AWS CLI, AWS CDK.
 
-ARG NODE_VERSION=26.14.0
+ARG NODE_VERSION=26.15.1
 FROM plugin-aws-cli-base:1.0
 
 # Build steps below need root (apt, writes under /usr/local, /opt or /etc);
@@ -27,13 +27,13 @@ RUN apt-retry-install python3 python3-pip libatomic1
 # 11.20.0, whose own node_modules carry undici 6.28.0 (GHSA-2m5v-pch6-74hx,
 # GHSA-qrxm-fqhp-jwvm, GHSA-xjj6-f33q-929c, GHSA-rfgv-xxqx-mfg5) and
 # brace-expansion 5.0.9 (GHSA-6j4f-fj2g-mc7p, GHSA-qhr7-859c-m2p7), all High.
-# Node 26.14.0 (2026-11-30) itself bundles npm 11.21.3; the pin stays so the
+# Node 26.15.1 (2026-12-17) itself bundles npm 11.21.3; the pin stays so the
 # npm version is explicit and checked.
 # npm 11.21.3 bundles undici 6.29.1 and brace-expansion 5.0.12.
 ARG COREPACK_VERSION=0.36.0
 ARG NPM_VERSION=11.21.3
-ARG NODE_SHA256_AMD64=a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c
-ARG NODE_SHA256_ARM64=206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7
+ARG NODE_SHA256_AMD64=1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd
+ARG NODE_SHA256_ARM64=445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
       amd64) NODE_ARCH=x64;   sum="${NODE_SHA256_AMD64}" ;; \

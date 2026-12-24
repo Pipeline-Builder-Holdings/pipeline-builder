@@ -64,7 +64,7 @@ pipeline-manager pipeline deploy --id <pipeline-id>
 - In CI, create an access key with `pipeline-manager auth pat --name <name>` (it is shown once) and set it as `PLATFORM_TOKEN`. It always wins over a stored sign-in.
 - Stored sign-ins appear under **Security → Sessions**, where you can sign them out.
 
-> Prerequisites: Node.js 26.14 or newer. Deploying a pipeline locally also needs the AWS CDK CLI (`cdk`) on `PATH`; the CLI checks and tells you. See [Prerequisites for local pipeline deploys](pipeline-manager.md#prerequisites-for-local-pipeline-deploys).
+> Prerequisites: Node.js 26.15 or newer. Deploying a pipeline locally also needs the AWS CDK CLI (`cdk`) on `PATH`; the CLI checks and tells you. See [Prerequisites for local pipeline deploys](pipeline-manager.md#prerequisites-for-local-pipeline-deploys).
 
 ## How it works
 

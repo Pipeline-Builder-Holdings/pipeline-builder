@@ -35,7 +35,7 @@ import { DAY_MS } from './relative-time';
  * MAJOR.MINOR of the CLI's `engines.node` floor (packages/pipeline-manager).
  * A frontend test reads that package.json and fails when this drifts.
  */
-export const CLI_MIN_NODE = '26.14';
+export const CLI_MIN_NODE = '26.15';
 
 /** Pre-filled region; the CLI's own default when nothing is set. */
 export const DEFAULT_SETUP_REGION = 'us-east-1';

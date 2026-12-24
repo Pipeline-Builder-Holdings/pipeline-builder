@@ -1,6 +1,6 @@
 // GENERATED FROM docs/samples.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 5504a818c8e2480c6fc186989536bc208b84a9724c08353cc77b0819bd552818
+// SOURCE-SHA256: 636ae6300589200695c43ce89ea5f195bcceb70ab9ea9c3dfb1046c1432910f1
 // SPDX-License-Identifier: Apache-2.0
 import { FolderGit2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -189,7 +189,7 @@ export const samplesTopic: HelpTopic = {
             "Platform auth: PLATFORM_BASE_URL, PLATFORM_TOKEN (an access key from pipeline-manager auth pat or the dashboard) — no org id: the platform fills it in.",
             "AWS auth: each platform's OIDC federation assumes a deploy role whose ARN is stored as a CI secret (AWS_DEPLOY_ROLE_ARN), never committed. Each sample notes the one-line swap to static access keys.",
             "Region: AWS_REGION (or --region); otherwise resolves AWS_REGION → CDK_DEFAULT_REGION → us-east-1.",
-            "Toolchain (every sample installs it): Node 26.14+ (what pipeline-manager requires), plus pipeline-manager and aws-cdk on PATH — --deploy shells out to cdk deploy. The instantiate step needs nothing extra."
+            "Toolchain (every sample installs it): Node 26.15+ (what pipeline-manager requires), plus pipeline-manager and aws-cdk on PATH — --deploy shells out to cdk deploy. The instantiate step needs nothing extra."
           ]
         }
       ],
@@ -497,7 +497,7 @@ export const samplesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "circleci/config.yml — a create-and-deploy job on cimg/node:26.14 wired to a context (e.g. pipeline-builder-deploy) that holds the secrets. It exchanges $CIRCLE_OIDC_TOKEN for temporary AWS credentials via STS (written to $BASH_ENV) before the instantiate and deploy steps."
+          "content": "circleci/config.yml — a create-and-deploy job on cimg/node:26.15 wired to a context (e.g. pipeline-builder-deploy) that holds the secrets. It exchanges $CIRCLE_OIDC_TOKEN for temporary AWS credentials via STS (written to $BASH_ENV) before the instantiate and deploy steps."
         },
         {
           "type": "text",

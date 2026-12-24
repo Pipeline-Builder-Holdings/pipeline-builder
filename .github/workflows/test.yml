@@ -43,7 +43,7 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           cache: pnpm
-          node-version: 26.14.0
+          node-version: 26.15.1
           package-manager-cache: pnpm
       - name: Install dependencies
         id: install_dependencies
@@ -95,7 +95,7 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           cache: pnpm
-          node-version: 26.14.0
+          node-version: 26.15.1
           package-manager-cache: pnpm
       - name: Install dependencies
         id: install_dependencies
@@ -189,7 +189,7 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           cache: pnpm
-          node-version: 26.14.0
+          node-version: 26.15.1
           package-manager-cache: pnpm
       - name: Install dependencies
         id: install_dependencies
@@ -253,7 +253,7 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           cache: pnpm
-          node-version: 26.14.0
+          node-version: 26.15.1
           package-manager-cache: pnpm
       - name: Install dependencies
         id: install_dependencies
@@ -305,7 +305,7 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           cache: pnpm
-          node-version: 26.14.0
+          node-version: 26.15.1
           package-manager-cache: pnpm
       - name: Install dependencies
         id: install_dependencies

@@ -30,7 +30,7 @@ stages:
 
 deploy_pipeline:
   stage: deploy
-  # Node >= 26.14 is required by pipeline-manager.
+  # Node >= 26.15 is required by pipeline-manager.
   image: node:26
   variables:
     # Any template in the catalog — see deploy/samples/templates/ for the ones

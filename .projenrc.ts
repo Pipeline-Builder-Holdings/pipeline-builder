@@ -69,7 +69,7 @@ const jestVersion = '30.5.2';
 // @types/node for EVERY project — ONE constant, tracking the runtime.
 //
 // Now ^26 across the board, because the fleet is finally uniform: the container
-// images run node `nodeRuntimeVersion` (26.14, LTS Lithium) and AWS Lambda runs `nodejs26.x`.
+// images run node `nodeRuntimeVersion` (26.15, LTS Lithium) and AWS Lambda runs `nodejs26.x`.
 //
 // That Lambda runtime is a PUBLIC PREVIEW one (announced 2026-08). AWS does not
 // cover preview runtimes under the Lambda SLA or Support plans and advises
@@ -89,14 +89,14 @@ const typesNode = '@types/node@^26';
 // node-version-contract + toolchain-drift-contract):
 //
 // - `minNodeVersion` is the engines FLOOR, and it is a MAJOR.MINOR rule:
-//   `>= 26.14.0`, so ANY 26.14 patch is accepted. It is made binding by
+//   `>= 26.15.0`, so ANY 26.15 patch is accepted. It is made binding by
 //   `engine-strict=true` (.npmrc: pnpm install refuses an older Node), stated
 //   for version managers in `.nvmrc` / `.node-version` (the bare MAJOR.MINOR,
 //   so they pick the newest patch of the line), and checked again by
 //   jest-env-guard.js, which reads `.nvmrc`.
 // - `nodeRuntimeVersion` is the EXACT Node the images ship and CI tests on. It
 //   must sit on the floor's MAJOR.MINOR line and never below it.
-const nodeRuntimeVersion = '26.14.0';
+const nodeRuntimeVersion = '26.15.1';
 
 // Internal package versions  `workspace:*` so pnpm always resolves from
 // the local workspace. Using a pinned npm version causes pnpm to install
@@ -122,11 +122,11 @@ const root = new TypeScriptProject({
   name: 'root',
   defaultReleaseBranch: branch,
   projenVersion: '0.105.40',
-  // The FLOOR: `engines.node` for every package (`>= 26.14.0`, i.e. any 26.14
+  // The FLOOR: `engines.node` for every package (`>= 26.15.0`, i.e. any 26.15
   // patch). The whole fleet is on node 26 now — images on `nodeRuntimeVersion`,
   // Lambda on the nodejs26.x preview — so the floor moves with it. It tracks the
   // OLDEST runtime, not the newest; see `typesNode` and `nodeRuntimeVersion`.
-  minNodeVersion: '26.14.0',
+  minNodeVersion: '26.15.0',
   minMajorVersion: 4,
   packageManager: NodePackageManager.PNPM,
   // projen emits pnpm-workspace.yaml itself; our workspace settings (package
