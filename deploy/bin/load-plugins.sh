@@ -321,9 +321,14 @@ if [ "$VERIFY_BUILDS" = true ] && [ "$DRY_RUN" = false ] && [ "$SUCCEEDED" -gt 0
   # START_ISO drops failed jobs that finished before this run: re-uploading the
   # same version after a failed load re-queues its build, and the earlier run's
   # failed job must not be counted against the new build while it is pending.
+  # failed.json (the failed jobs, newest first, exact name+version+failedAt)
+  # decides what failed when one page covers the run; triage then only names
+  # the category. Triage alone could not: its samples are capped per category,
+  # so an older version's failure of the same name counted against this upload.
   _verdict() {
     python3 -I "$SCRIPT_DIR/plugin-build-verdict.py" "$1" "$COUNTER_DIR/uploaded" \
-      "$COUNTER_DIR/list.json" "$COUNTER_DIR/triage.json" "$START_ISO" 2>/dev/null
+      "$COUNTER_DIR/list.json" "$COUNTER_DIR/triage.json" "$START_ISO" \
+      "$COUNTER_DIR/failed.json" 2>/dev/null
   }
 
   _deadline=$(( $(date +%s) + VERIFY_TIMEOUT ))
@@ -337,6 +342,7 @@ if [ "$VERIFY_BUILDS" = true ] && [ "$DRY_RUN" = false ] && [ "$SUCCEEDED" -gt 0
     # samples=20 (the server's cap): the more failed jobs carry a timestamp, the
     # more of an earlier run's failures the verdict can tell apart from this one's.
     _api_get "/api/plugins/queue/triage?samples=20" > "$COUNTER_DIR/triage.json"
+    _api_get "/api/plugins/queue/failed?limit=200" > "$COUNTER_DIR/failed.json"
     read -r _built _failed _ignored <<< "$(_verdict counts || echo '0 0 0')"
     [ "$(( _built + _failed ))" -ge "$_want_count" ] && break
     if [ "$(date +%s)" -ge "$_deadline" ]; then _timed_out=true; break; fi

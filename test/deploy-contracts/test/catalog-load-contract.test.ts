@@ -39,6 +39,10 @@ describe('load-plugins.sh verifies the builds, with three outcomes', () => {
     // one short of green. The verdict lives in plugin-build-verdict.py (run for
     // real in plugin-build-verdict.test.ts); the loader must go through it.
     expect(sh).toContain('plugin-build-verdict.py');
+    // The exact failed jobs decide "failed"; triage samples alone blamed a new
+    // upload for an older version's failure of the same name.
+    expect(sh).toContain('/api/plugins/queue/failed?limit=200');
+    expect(sh).toContain('"$COUNTER_DIR/failed.json"');
     const verdict = read('deploy/bin/plugin-build-verdict.py');
     expect(verdict).toContain('metadata_only');
     expect(verdict).toContain('imageDigest');
