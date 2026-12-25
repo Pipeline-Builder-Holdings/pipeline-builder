@@ -113,7 +113,7 @@ spec:
               echo "Registry ready"
       containers:
         - name: image-registry
-          image: ghcr.io/pipeline-builder-holdings/image-registry:6.8.13@sha256:b1a1e20aa019238caebfde5909e8f5ef4cdc5a1229d763c7b12e90d9fa47f5b8
+          image: ghcr.io/pipeline-builder-holdings/image-registry:6.8.13@sha256:ae1469d233f9c3346e957f98a1a140cf68081f8b8353a4934eb949dcc01e1fc5
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
