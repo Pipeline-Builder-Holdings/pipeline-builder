@@ -4,7 +4,7 @@
 # Supports Java, .NET, Node.js, Python, Ruby, Go, and more
 
 # ─── Tool versions (override with --build-arg) ───
-ARG DC_VERSION=13.0.0
+ARG DC_VERSION=13.1.0
 
 FROM owasp/dependency-check:${DC_VERSION} AS dc-src
 
@@ -101,39 +101,23 @@ ENV DOTNET_CLI_TELEMETRY_OPTOUT=1
 RUN mkdir -p /opt/dependency-check/versions
 COPY --from=dc-src /usr/share/dependency-check /opt/dependency-check/versions/dc-${DC_VERSION}
 
-# ─── Patched jars ───
-# dependency-check 13.0.0 (upstream's latest) bundles jackson-core/databind
-# 2.22.1, jsoup 1.23.1, guava 33.6.0-jre and the postgresql 42.7.11 driver,
-# each with a fixable High advisory. Each is replaced with the fixed release
-# from Maven Central (digest = sha256 of the jar, cross-checked against
-# Central's .sha1). The CLI jar's manifest Class-Path names its lib/ jars
-# EXPLICITLY, so a lib/ replacement keeps the ORIGINAL file name (the jar's own
-# pom.properties carries the new version); plugins/ is loaded as a directory,
-# so the driver is swapped by name. The jackson modules move together, on the
-# 2.22 line the CLI was built against (2.23 would need every module at 2.23);
-# jsoup stays on 1.23.x for the same reason.
-ARG JACKSON_VERSION=2.22.4
-ARG JSOUP_VERSION=1.23.2
-ARG GUAVA_VERSION=33.8.0-jre
-ARG PGJDBC_VERSION=42.7.15
+# ─── Bundled jar check ───
+# dependency-check 13.1.0 (upstream's latest, 2026-12-13) bundles httpclient5
+# 5.6.6, jackson 2.23.0, jsoup 1.24.1 and guava 33.8.0-jre, and the official
+# image adds the postgresql 42.7.15 and mysql-connector-j 26.10.0 drivers — none
+# with a known advisory (OSV, 2026-12-25). 13.0.0 bundled httpclient5 5.6.3
+# (Critical GHSA-72q8-9rgw-5g6j, which blocked the 2026-12-24 build) and needed
+# seven jars swapped for fixed releases; 13.1.0 needs none.
+# The upstream image's drivers come from build args, not the release zip, so
+# this asserts the expected files are there: a different upstream build fails
+# HERE, by name, instead of shipping jars nobody checked.
 RUN set -eux; \
-    lib="/opt/dependency-check/versions/dc-${DC_VERSION}/lib"; \
-    plugins="/opt/dependency-check/versions/dc-${DC_VERSION}/plugins"; \
-    m=https://repo1.maven.org/maven2; \
-    swap() { \
-      test -f "$lib/$4"; \
-      fetch-verified "$m/$1/$2/$3/$2-$3.jar" "$5" "$lib/$4"; \
-    }; \
-    swap com/fasterxml/jackson/core jackson-core "${JACKSON_VERSION}" jackson-core-2.22.1.jar 2d30c375cddea9657a1e1ef97547a2694b663b355facb4de53a097782b312d1a; \
-    swap com/fasterxml/jackson/core jackson-databind "${JACKSON_VERSION}" jackson-databind-2.22.1.jar d4cbf8947087f305869826801913abdc50735a1fab2074a1993e7bc67ca974a3; \
-    swap com/fasterxml/jackson/dataformat jackson-dataformat-yaml "${JACKSON_VERSION}" jackson-dataformat-yaml-2.22.1.jar 2f55e2b864f6354b24d4bcccd488f7c4a3fce4977f8c8dbad07242a68e11dde9; \
-    swap com/fasterxml/jackson/datatype jackson-datatype-jsr310 "${JACKSON_VERSION}" jackson-datatype-jsr310-2.22.1.jar ec961697cbd631935b6fb6f673406861c75243521fb67fec10b59f1412ac50f7; \
-    swap com/fasterxml/jackson/module jackson-module-blackbird "${JACKSON_VERSION}" jackson-module-blackbird-2.22.1.jar 38fba776ff2d5a626c77c9a64a752bd5b4c390a780a7be3c5533111e13d66f29; \
-    swap org/jsoup jsoup "${JSOUP_VERSION}" jsoup-1.23.1.jar e9d8c856856680427f096d156f02a414289985c930998fcb519ce5be39b42003; \
-    swap com/google/guava guava "${GUAVA_VERSION}" guava-33.6.0-jre.jar 97b79ec3f2c0a6313a0c2df51ce1abdf8907e6531803467b81efcaaf99b35161; \
-    rm "$plugins/postgresql-42.7.11.jar"; \
-    fetch-verified "$m/org/postgresql/postgresql/${PGJDBC_VERSION}/postgresql-${PGJDBC_VERSION}.jar" \
-      9776fca62dfc84f312d5c1aff9791f6f3cf56d518a8eca4a3a8dca7a95ef8881 "$plugins/postgresql-${PGJDBC_VERSION}.jar"
+    d="/opt/dependency-check/versions/dc-${DC_VERSION}"; \
+    for f in lib/httpclient5-5.6.6.jar lib/jackson-databind-2.23.0.jar lib/jsoup-1.24.1.jar \
+             lib/guava-33.8.0-jre.jar plugins/postgresql-42.7.15.jar plugins/mysql-connector-j-26.10.0.jar; do \
+      test -f "$d/$f" || { echo "expected $f in dependency-check ${DC_VERSION}; found:" >&2; ls "$d/lib" "$d/plugins" >&2; exit 1; }; \
+    done; \
+    test "$(ls "$d"/lib/httpclient5-[0-9]*.jar "$d"/plugins/postgresql-*.jar | wc -l)" -eq 2
 
 # Default to latest installed version. /opt/dependency-check is owned by uid
 # 1000: the NVD database is cached inside each install's data/ dir, and the

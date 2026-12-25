@@ -6,7 +6,7 @@ keywords:
   - enterprise
   - vulnerability
 category: security
-version: 1.0.4
+version: 1.0.5
 pluginType: CodeBuildStep
 computeType: MEDIUM
 timeout: 30
@@ -87,6 +87,7 @@ network:
     - "analysiscenter.veracode.com"
     - "*.veracode.com"
 changelog: |
+  1.0.5: Security fix 2026-12-25 — veracode-cli 2.60.0, which links brotli v1.2.8 and golang.org/x/net v0.62.0 (2.57.0 linked brotli v1.2.2: Critical, CISA-KEV GO-2026-6888, which blocked the 2026-12-24 build). The PLUGIN_VULN_WAIVERS entry for veracode is no longer needed and is removed.
   1.0.4: The pipeline scan fails on Very High and High findings (VERACODE_SEVERITY_THRESHOLD="Very High, High"): --fail_on_severity takes a list, so the old default Medium failed on Medium findings only and let High through. The policy scan's own exit code now gates (it was piped to tee with || true, so it never failed). Declares a scan threshold floor (policyEnv): the list must keep Very High and High (refused SCAN_THRESHOLD_BELOW_FLOOR).
   1.0.3: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.2: Pin refresh 2026-11-25 — Veracode CLI 2.57.0. Rebuilt on the refreshed base images (Ubuntu 26.10 security updates).

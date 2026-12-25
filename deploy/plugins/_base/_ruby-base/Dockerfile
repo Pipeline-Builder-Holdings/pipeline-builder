@@ -47,9 +47,10 @@ FROM ruby:${RUBY_VERSION}@${RUBY_IMAGE_DIGEST}
 # APT_UPGRADE_EPOCH is a cache key, not a pin: the instruction text below is
 # otherwise identical build to build, so a warm builder cache replays the OLD
 # upgrade layer and ships yesterday's packages. Set it to the date of the
-# security refresh you want; changing it re-runs the upgrade. 2026-11-25 is the
-# pin refresh of that date.
-ARG APT_UPGRADE_EPOCH=2026-11-25
+# security refresh you want; changing it re-runs the upgrade. 2026-12-25 picks
+# up Debian's unbound 1.26.3-0+deb13u1 (libunbound8: Critical CVE-2026-133569,
+# CVE-2026-133557) and shadow 1:4.17.5-0+deb13u1 (login.defs).
+ARG APT_UPGRADE_EPOCH=2026-12-25
 RUN set -eux; \
     echo "apt upgrade epoch ${APT_UPGRADE_EPOCH}"; \
     apt-get update; \

@@ -17,9 +17,9 @@ RUN apt-retry-install openjdk-17-jre-headless
 # unpacks veracode-cli_<version>_linux_x86.tar.gz — we fetch that versioned
 # tarball directly and install its single `veracode` binary. Veracode
 # publishes no checksum for it; the digest was computed from two independent
-# downloads of the ${VERACODE_CLI_VERSION} tarball (identical; 2026-11-25). Linux builds are x86_64 only.
-ARG VERACODE_CLI_VERSION=2.57.0
-ARG VERACODE_CLI_SHA256_AMD64=02815edc16e240d1c3a3b36810f693c23795c5554cbf0f1f0575c0e1884565ba
+# downloads of the ${VERACODE_CLI_VERSION} tarball (identical; 2026-12-25). Linux builds are x86_64 only.
+ARG VERACODE_CLI_VERSION=2.60.0
+ARG VERACODE_CLI_SHA256_AMD64=bb2866abfe168d954b4a2a68dc0b0df838ea39ea38294416c506392d71ae826c
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
       amd64) sum="${VERACODE_CLI_SHA256_AMD64}" ;; \
