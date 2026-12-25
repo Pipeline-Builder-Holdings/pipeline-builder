@@ -67,6 +67,22 @@ pb_kube_apply() { $PB_KUBECTL "$@" --dry-run=client -o yaml | $PB_KUBECTL apply 
 # takes over fields an earlier client-side apply owned on a re-run.
 pb_kube_apply_ss() { $PB_KUBECTL "$@" --dry-run=client -o yaml | $PB_KUBECTL apply --server-side --force-conflicts --field-manager=pb-deploy -f - ; }
 
+# Create the namespace only when it is missing — never re-apply a bare one.
+# `pb_kube_apply create namespace` on a LIVE cluster is a client-side apply of a
+# namespace with no labels, and the workloads phase has already applied
+# k8s/namespace.yaml with `istio.io/dataplane-mode: ambient`. Apply prunes the
+# labels the previous apply set and this one omits, so a re-run (startup.sh, a
+# `--from-phase` resume) pulled every pod out of the ambient mesh and STRICT
+# PeerAuthentication then rejected their traffic until the workloads phase put
+# the label back — an outage for the whole gap, and a lasting one for a run that
+# stops before that phase. The labels themselves are owned by k8s/namespace.yaml.
+# The second `get` covers losing a create race (AlreadyExists) without hiding
+# any other create failure.
+pb_ensure_namespace() {
+  $PB_KUBECTL get namespace "$1" >/dev/null 2>&1 && return 0
+  $PB_KUBECTL create namespace "$1" || $PB_KUBECTL get namespace "$1" >/dev/null 2>&1
+}
+
 # `|| return 1` before the echo, because a function's status is its LAST
 # command's: without it these ALWAYS returned 0 (the echo), so a caller that
 # tests them — or that calls them from inside an `&&` list, where errexit is
@@ -377,6 +393,57 @@ pb_create_registry_secrets() {
   # http-secret: the registry replicas' shared upload-session signing secret.
   pb_secret registry-token-secret --from-file=jwt-private.pem="$1" --from-file=jwt-public.pem="$2" \
     --from-literal=http-secret="$REGISTRY_HTTP_SECRET"
+}
+
+# The registry token keypair for a target that keeps it ONLY in the cluster (eks:
+# never on the operator's disk, unlike the jwt-keys.sh targets), written to
+# <dir>/jwt.key + <dir>/jwt.crt for pb_create_registry_secrets. The Secret is the
+# source of truth, so an existing registry-token-secret is carried over as it is
+# and a pair is generated only when there is none.
+#
+# Why it must not regenerate on a re-run: registry and image-registry mount the
+# pair by subPath, and a subPath mount never refreshes in a running pod. A fresh
+# pair in the Secret therefore changes nothing until a pod starts — and then the
+# new pod holds a key the other side does not trust (an autoscaled image-registry
+# signing with the new key against a registry still on the old cert: every call
+# 401s, plugin signing 500s). Carrying it over also keeps an in-progress rotation
+# intact: the rotation runbook holds a two-cert bundle in jwt-public.pem.
+#
+# A Secret that exists but cannot be read back, or whose key does not match its
+# first certificate, fails loudly rather than being replaced — replacing it is
+# exactly the mismatch above. Rotate with docs/runbooks/secret-rotation.md.
+pb_registry_keypair() {
+  local _dir="$1" _out
+  if ! _out="$($PB_KUBECTL -n "$PB_NAMESPACE" get secret registry-token-secret -o name 2>&1)"; then
+    case "$_out" in
+      *NotFound*|*"not found"*) ;;
+      *) echo "ERROR: could not read registry-token-secret: $_out" >&2; return 1 ;;
+    esac
+    ( umask 077
+      openssl genrsa -out "$_dir/jwt.key" 2048 >/dev/null 2>&1
+      openssl req -x509 -new -key "$_dir/jwt.key" -days 3650 \
+        -subj "/CN=pipeline-image-registry-token-issuer" -out "$_dir/jwt.crt" >/dev/null 2>&1
+    ) || { echo "ERROR: could not generate the registry token keypair" >&2; return 1; }
+    echo "  registry token keypair: generated (no registry-token-secret yet)"
+    return 0
+  fi
+  ( umask 077
+    $PB_KUBECTL -n "$PB_NAMESPACE" get secret registry-token-secret \
+      -o jsonpath='{.data.jwt-private\.pem}' | openssl base64 -d -A > "$_dir/jwt.key"
+    $PB_KUBECTL -n "$PB_NAMESPACE" get secret registry-token-secret \
+      -o jsonpath='{.data.jwt-public\.pem}' | openssl base64 -d -A > "$_dir/jwt.crt"
+  ) || { echo "ERROR: could not read the keypair out of registry-token-secret" >&2; return 1; }
+  # `x509` reads the FIRST certificate of a bundle — the one image-registry signs as.
+  local _key_pub _crt_pub
+  _key_pub="$(openssl pkey -in "$_dir/jwt.key" -pubout 2>/dev/null)" || _key_pub=""
+  _crt_pub="$(openssl x509 -in "$_dir/jwt.crt" -noout -pubkey 2>/dev/null)" || _crt_pub=""
+  if [ -z "$_key_pub" ] || [ "$_key_pub" != "$_crt_pub" ]; then
+    echo "ERROR: registry-token-secret holds no usable keypair (empty, unreadable, or the key does not match the first certificate)." >&2
+    echo "  Not replacing it: running registry/image-registry pods still use what they mounted." >&2
+    echo "  Repair or rotate it with docs/runbooks/secret-rotation.md (image-registry signing key)." >&2
+    return 1
+  fi
+  echo "  registry token keypair: reused from the existing registry-token-secret"
 }
 
 # The nginx-config ConfigMap. On the AWS targets it carries two deploy-time

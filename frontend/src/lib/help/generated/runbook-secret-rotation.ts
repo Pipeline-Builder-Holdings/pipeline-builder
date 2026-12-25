@@ -1,6 +1,6 @@
 // GENERATED FROM docs/runbooks/secret-rotation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 5ff26e3e2a43f1586ccdf2e3a17dc46be92b2366e3babb826f494b9d69165b40
+// SOURCE-SHA256: 591ff5bb31f423f023fb0812c089e911ce90b382b91d8248a7fad713644354e2
 // SPDX-License-Identifier: Apache-2.0
 import { KeyRound } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1127,6 +1127,10 @@ export const runbookSecretRotationTopic: HelpTopic = {
         {
           "type": "text",
           "content": "So the overlap window is the trust bundle: run it holding two certs — new first, outgoing second. The new cert must be first, because x5c[0] is the leaf that must match the signing key; image-registry refuses to start otherwise (REGISTRY_TOKEN_PRIVATE_KEY does not match the FIRST certificate…), which beats minting tokens nothing can verify. While both certs are trusted, secret_rotation_previous_set{secret=\"REGISTRY_TOKEN_CERTIFICATE\"} is 1."
+        },
+        {
+          "type": "text",
+          "content": "A re-deploy does not interfere with a rotation in progress: eks setup.sh / startup.sh carry registry-token-secret over as it is (the two-cert bundle included), and the other targets reuse the files under certs/. The re-deploy also never rotates the keypair on its own; it refuses to run if the Secret holds a key that does not match its first certificate."
         },
         {
           "type": "text",

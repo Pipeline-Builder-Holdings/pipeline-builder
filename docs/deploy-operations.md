@@ -174,7 +174,7 @@ Every stored plugin version built from a ZIP keeps its build context in `plugin-
 
 - **Per-service internal signing keys** (internal service tokens only, stateless). One ES256 key per service, mounted into that service alone. Rotate with `deploy/bin/service-signing-keys.sh --rotate <service>`; the overlap is the retiring public key staying in the shared bundle. Service tokens live 5 minutes, so the window is short and no session is affected. **Roll the public bundle out BEFORE the private key.**
 
-- **Registry signing keypair** (`jwt-keys.sh`). Rotate via a two-cert trust bundle, new cert first, so in-flight registry tokens keep verifying: [full procedure](runbooks/secret-rotation.md#image-registry-signing-key). Nothing to re-issue — CodeBuild presents a `registry:push` service-account key, and the signing keypair only affects the tokens image-registry mints.
+- **Registry signing keypair** (`jwt-keys.sh`; on eks it lives only in `registry-token-secret`, generated on the first deploy and carried over by every re-run, so a re-deploy never rotates it by accident). Rotate via a two-cert trust bundle, new cert first, so in-flight registry tokens keep verifying: [full procedure](runbooks/secret-rotation.md#image-registry-signing-key). Nothing to re-issue — CodeBuild presents a `registry:push` service-account key, and the signing keypair only affects the tokens image-registry mints.
 
 ### Datastore credentials — database first, always
 

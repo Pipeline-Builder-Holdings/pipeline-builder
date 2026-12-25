@@ -526,7 +526,8 @@ pb_check_alert_delivery "$ENV_FILE" "$CONFIG_DIR/alertmanager/alertmanager.yml" 
 # schedule, no env cloud key.
 pb_check_ai_env "$ENV_FILE" eks || exit 1
 
-kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+# Create-if-missing, never a re-apply: see pb_ensure_namespace (k8s-resources.sh).
+pb_ensure_namespace "$NAMESPACE"
 
 # app-env ConfigMap from .env (non-comment, non-blank; ${VAR} refs expanded).
 # Cumulative cleanup trap: also removes the registry-JWT temp dir (set below), so the
@@ -558,11 +559,12 @@ pb_platform_model_resources "$ENV_FILE" eks
 # Application secrets (shared creator).
 pb_create_app_secrets
 
-# image-registry token-signing keypair — ephemeral (no gateway TLS; the ALB terminates it).
+# image-registry token-signing keypair. It lives only in registry-token-secret (never on
+# the operator's disk; no gateway TLS here — the ALB terminates it), so the temp dir is
+# just the hand-off to kubectl. Generated on the first run, carried over on every re-run:
+# regenerating it here broke the next pod that started (see pb_registry_keypair).
 CERT_DIR=$(mktemp -d)
-openssl genrsa -out "$CERT_DIR/jwt.key" 2048 >/dev/null 2>&1
-openssl req -x509 -new -key "$CERT_DIR/jwt.key" -days 3650 \
-  -subj "/CN=pipeline-image-registry-token-issuer" -out "$CERT_DIR/jwt.crt" >/dev/null 2>&1
+pb_registry_keypair "$CERT_DIR"
 pb_create_registry_secrets "$CERT_DIR/jwt.key" "$CERT_DIR/jwt.crt"
 
 # The ES256 user-token signing key (platform only). Unlike the registry keypair
