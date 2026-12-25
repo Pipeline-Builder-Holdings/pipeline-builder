@@ -6,7 +6,7 @@ keywords:
   - dependency-scan
   - cve
 category: security
-version: 1.0.8
+version: 1.0.9
 pluginType: CodeBuildStep
 computeType: MEDIUM
 timeout: 30
@@ -52,7 +52,7 @@ commands:
       --enableExperimental
   - "echo \"Dependency-Check scan complete. Reports available in dc-reports/\""
 env:
-  DC_VERSION: "13.0.0"
+  DC_VERSION: "13.1.0"
   DC_FAIL_ON_CVSS: "7"
   DC_FORMAT: JSON
   DC_SUPPRESSION_FILE: ""
@@ -82,6 +82,7 @@ network:
     - "pypi.org"
     - "files.pythonhosted.org"
 changelog: |
+  1.0.9: Security fix 2026-12-25 — dependency-check 13.1.0, which bundles httpclient5 5.6.6 (13.0.0 bundled 5.6.3: Critical GHSA-72q8-9rgw-5g6j, which blocked the 2026-12-24 build). Its bundled jackson, jsoup and guava and the image's postgresql driver are already fixed releases, so the seven jar swaps are gone; the build now checks those jar versions are present.
   1.0.8: Pin refresh 2026-12-24 — Rebuilt on Node.js 26.15.1 (fixes Critical CVE-2026-143945 in Node.js 26.14.0).
   1.0.7: Pin refresh 2026-12-11 — Rebuilt on the refreshed base images (Go 1.27.5; clears stdlib GO-2026-7052, GO-2026-7038).
   1.0.6: Declares a scan threshold floor (policyEnv): a pipeline step may set DC_FAIL_ON_CVSS lower (stricter), never above 7 (refused SCAN_THRESHOLD_BELOW_FLOOR). No change to what runs.
