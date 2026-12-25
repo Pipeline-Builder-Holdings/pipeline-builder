@@ -4,7 +4,7 @@
 """load-plugins.sh's build verdict, scoped to what THIS run uploaded.
 
 Usage:
-  plugin-build-verdict.py counts UPLOADED LIST_JSON TRIAGE_JSON [SINCE]
+  plugin-build-verdict.py counts UPLOADED LIST_JSON TRIAGE_JSON [SINCE [FAILED_JSON]]
       prints "<built> <failed> <ignored>":
         built   - uploaded name+version rows that have an image digest, or are
                   metadata_only (an approval step produces no image by design)
@@ -12,7 +12,7 @@ Usage:
                   that have not since built
         ignored - failed jobs in the queue for plugins this run did not upload
                   (e.g. the plugin service's own remediation-canary-* plugins)
-  plugin-build-verdict.py groups UPLOADED LIST_JSON TRIAGE_JSON [SINCE]
+  plugin-build-verdict.py groups UPLOADED LIST_JSON TRIAGE_JSON [SINCE [FAILED_JSON]]
       prints the per-category breakdown of this run's failures only.
 
 SINCE (optional) is when the run started, as ISO-8601 UTC. A sampled failure
@@ -23,6 +23,19 @@ the new build while that build is still pending.
 UPLOADED is the loader's `name<TAB>version` file; LIST_JSON is the body of
 GET /api/plugins?limit=500, TRIAGE_JSON the body of GET /api/plugins/queue/triage.
 An unreadable body reads as empty: the verdict is never a crash.
+
+FAILED_JSON (optional) is the body of GET /api/plugins/queue/failed?limit=200:
+the failed jobs themselves, newest first, each with its exact name, version and
+failedAt. When it covers the whole run (no further page, or its oldest job
+failed before SINCE) it decides which uploads FAILED, and the triage body is
+used only for the category of each failure. Without it, or when it may be
+truncated, the verdict falls back to the triage samples. Why: triage samples
+are capped per category (20), so a category can list a plugin NAME with no
+sample saying which version failed or when, and an older version's failure of
+the same name then counted against this run's upload. On 2026-12-25 the
+1.1.93 toolchain's failed jobs made init report 1.1.95 as failed (and stop
+before templates and compliance) while 1.1.95 was still building and then
+published.
 """
 
 import json
@@ -53,12 +66,30 @@ def parse_time(value):
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
+def complete_failed_jobs(body, since):
+    """This run's failed jobs from a /queue/failed page, or None when the page
+    cannot be trusted to hold all of them (unreadable, or a full page whose
+    oldest job is still inside the run). Jobs that failed before SINCE are an
+    earlier run's and are dropped; a job with no failedAt counts as recent."""
+    d = data(body)
+    jobs = d.get("jobs")
+    if not isinstance(jobs, list):
+        return None
+    jobs = [j for j in jobs if isinstance(j, dict)]
+    more = (d.get("pagination") or {}).get("hasMore") is True
+    times = [parse_time(j.get("failedAt")) for j in jobs]
+    if more and not (since and any(t is not None and t < since for t in times)):
+        return None
+    return [j for j, t in zip(jobs, times) if not (since and t is not None and t < since)]
+
+
 def main(argv):
-    if len(argv) not in (5, 6) or argv[1] not in ("counts", "groups"):
+    if len(argv) not in (5, 6, 7) or argv[1] not in ("counts", "groups"):
         sys.stderr.write(__doc__)
         return 2
     mode, uploaded_path, list_path, triage_path = argv[1:5]
-    since = parse_time(argv[5]) if len(argv) == 6 else None
+    since = parse_time(argv[5]) if len(argv) >= 6 else None
+    failed_jobs = complete_failed_jobs(load(argv[6]), since) if len(argv) == 7 else None
 
     want = []
     with open(uploaded_path, encoding="utf-8") as fh:
@@ -111,6 +142,21 @@ def main(argv):
             failed_versions.pop(n, None)
             ignored += 1
 
+    if failed_jobs is not None:
+        # The failed jobs are exact: an upload failed when a job for that very
+        # name+version failed during this run. Everything else in the window is
+        # someone else's failure (another version, the canaries, another org).
+        failed_versions = {}
+        ignored = 0
+        for job in failed_jobs:
+            n, v = job.get("pluginName"), job.get("version")
+            if n in want_names and (v is None or (n, v) in want_set):
+                failed_versions.setdefault(n, set())
+                if v is not None:
+                    failed_versions[n].add(v)
+            else:
+                ignored += 1
+
     def is_failed(key):
         n, v = key
         if key in built or n not in failed_versions:
@@ -122,18 +168,24 @@ def main(argv):
     # An uploaded NAME whose failed jobs are all for versions this run did not
     # upload is someone else's failure too: say so rather than drop it silently.
     failed_names = {n for n, _ in failed}
-    ours = {n for n, v in want if n in failed_versions and (not failed_versions[n] or v in failed_versions[n])}
-    ignored += len([n for n in failed_versions if n not in ours])
+    if failed_jobs is None:
+        ours = {n for n, v in want if n in failed_versions and (not failed_versions[n] or v in failed_versions[n])}
+        ignored += len([n for n in failed_versions if n not in ours])
 
     if mode == "counts":
         print(len(built), len(failed), ignored)
         return 0
 
+    grouped = set()
     for g in groups:
-        names = [n for n in (g.get("pluginNames") or []) if n in failed_names]
+        names = [n for n in (g.get("pluginNames") or []) if n in failed_names and n not in grouped]
         if not names:
             continue
+        grouped.update(names)
         print("    {0}x {1} - {2}".format(len(names), g.get("category"), ", ".join(names[:8])))
+    rest = sorted(failed_names - grouped)
+    if rest:
+        print("    {0}x uncategorised - {1}".format(len(rest), ", ".join(rest[:8])))
     return 0
 
 
