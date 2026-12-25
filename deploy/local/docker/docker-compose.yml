@@ -965,9 +965,9 @@ services:
   # Application Services
   # ---------------------------------------------------------------------------
   frontend:
-    image: 'ghcr.io/pipeline-builder-holdings/frontend:6.14.13@sha256:3c27ce03b924bd6028e0125761e340f56a6bf596816077601b56ca9f3768224a'
+    image: 'ghcr.io/pipeline-builder-holdings/frontend:6.14.14@sha256:f8f285ff1e45fc67435e1941213e7074558fdb12e9ffb1774e667b93c48f4285'
     labels:
-      version: "6.14.13"
+      version: "6.14.14"
       track: stable
     container_name: frontend
     restart: always
@@ -1212,9 +1212,9 @@ services:
     deploy: *api-deploy
 
   plugin:
-    image: 'ghcr.io/pipeline-builder-holdings/plugin:6.9.12@sha256:ed1afa315c9db92c10c8ba9ecfbf89342efac1ee31804e38077616209551b445'
+    image: 'ghcr.io/pipeline-builder-holdings/plugin:6.9.13@sha256:b1f7b86e192ea65e2d951771a5057cd5c2061b6671fe64d0c31b107c0e106452'
     labels:
-      version: "6.9.12"
+      version: "6.9.13"
       track: stable
     container_name: plugin
     restart: always

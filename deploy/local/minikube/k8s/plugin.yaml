@@ -37,7 +37,7 @@ spec:
       labels:
         app: plugin
         app.kubernetes.io/component: backend
-        version: "6.9.12"
+        version: "6.9.13"
         track: stable
       annotations:
         prometheus.io/scrape: "true"
@@ -168,7 +168,7 @@ spec:
             failureThreshold: 3
       containers:
         - name: plugin
-          image: ghcr.io/pipeline-builder-holdings/plugin:6.9.12@sha256:ed1afa315c9db92c10c8ba9ecfbf89342efac1ee31804e38077616209551b445
+          image: ghcr.io/pipeline-builder-holdings/plugin:6.9.13@sha256:b1f7b86e192ea65e2d951771a5057cd5c2061b6671fe64d0c31b107c0e106452
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
