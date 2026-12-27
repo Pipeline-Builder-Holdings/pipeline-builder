@@ -325,13 +325,13 @@ export interface PipelineTemplate {
 }
 
 /** A template's body as one version of it stood (kept on a pipeline made from it). */
-export interface PipelineTemplateSnapshot {
+interface PipelineTemplateSnapshot {
   props: BuilderProps;
   inputs: TemplateInput[];
 }
 
 /** How a pipeline came to exist (`creation_source`). A client declares manual, ai or cdk; the server sets template and bulk. */
-export type PipelineCreationSource = 'manual' | 'template' | 'ai' | 'bulk' | 'cdk';
+type PipelineCreationSource = 'manual' | 'template' | 'ai' | 'bulk' | 'cdk';
 
 /**
  * Typed views for AI-generated BuilderProps structure.
