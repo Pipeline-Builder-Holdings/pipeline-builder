@@ -44,7 +44,9 @@ const NOW_S = Math.floor(NOW.getTime() / 1000);
 async function frozen(page: Page, user: StubUser = OWNER): Promise<Backend> {
   await page.clock.setFixedTime(NOW);
   const api = await signedInPage(page, user);
-  api.on('POST /api/auth/refresh', ok({ accessToken: fakeJwt({ iat: NOW_S, exp: NOW_S + 3600, organizationId: user.organizationId }), expiresIn: 3600 }));
+  // `auth_time` too: the settings page's "Current session started …" reads it, and
+  // left to fakeJwt's real clock it drifted a day per day against the frozen one.
+  api.on('POST /api/auth/refresh', ok({ accessToken: fakeJwt({ iat: NOW_S, auth_time: NOW_S, exp: NOW_S + 3600, organizationId: user.organizationId }), expiresIn: 3600 }));
   return api;
 }
 
