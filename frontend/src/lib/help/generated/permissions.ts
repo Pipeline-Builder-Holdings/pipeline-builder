@@ -1,6 +1,6 @@
 // GENERATED FROM docs/permissions.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 570de1ae1797df2e5040ec88ba3ad13c35cab0ac2d9941c330aa3192df8f643b
+// SOURCE-SHA256: 82f44ebac83b6dd87d44a382a9f4f328e714ba51e6208143bcd9672e52ba0bcf
 // SPDX-License-Identifier: Apache-2.0
 import { UserCog } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -198,7 +198,7 @@ export const permissionsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "public never crosses tenant boundaries on its own: it means \"beyond just me, within my org tree\". The only globally-visible content is what lives in the system org, which is a superadmin action."
+          "content": "public never crosses tenant boundaries on its own: it means \"beyond just me, within my org tree\". The only globally-visible content is what lives in the system org, which is a superadmin action. Two entities opt out of that system-org reach: a system-org pipeline stays the platform's own (another org could neither deploy nor edit it; templates are the shareable form), and a system-org plugin reaches other orgs only as an Official listing through an install. A team still sees its parent org's public pipelines and plugins."
         },
         {
           "type": "text",

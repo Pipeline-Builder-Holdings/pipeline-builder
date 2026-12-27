@@ -25,7 +25,7 @@ function nameCell(p: PipelineSummary, parentOrgId?: string) {
   }));
   const name = result.current.find((c) => c.id === 'name')!;
   const actions = result.current.find((c) => c.id === 'actions')!;
-  render(<div>{name.render(p)}{actions.render(p)}</div>);
+  render(<div>{name.render(p, 0)}{actions.render(p, 0)}</div>);
 }
 
 describe('pipeline list: parent-org rows', () => {

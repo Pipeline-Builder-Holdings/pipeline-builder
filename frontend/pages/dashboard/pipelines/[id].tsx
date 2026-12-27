@@ -31,8 +31,9 @@ import { RunnerLinkBanners, useRunnerLink } from '@/components/pipeline/RunnerLi
 import { DETAIL_TABS, DETAIL_TAB_IDS, type DetailTab } from '@/components/pipeline/detail/pipeline-detail-model';
 import { usePipelineDetailData } from '@/components/pipeline/detail/usePipelineDetailData';
 import { usePipelineDetailActions } from '@/components/pipeline/detail/usePipelineDetailActions';
-import { PipelineDetailHeaderActions } from '@/components/pipeline/detail/PipelineDetailHeaderActions';
+import { PipelineDetailHeaderActions, pipelineReadOnlyReason } from '@/components/pipeline/detail/PipelineDetailHeaderActions';
 import { PipelineOverviewTab } from '@/components/pipeline/detail/PipelineOverviewTab';
+import { PipelineTemplateNotice } from '@/components/pipeline/detail/PipelineTemplateNotice';
 import { RunnerStepUpDialogs } from '@/components/pipeline/detail/RunnerStepUpDialogs';
 import { canWritePipeline } from '@/lib/resource-helpers';
 import { EDIT_SOURCE_QUERY } from '@/lib/pipeline-runners';
@@ -141,7 +142,10 @@ function PipelineDetail({ id }: { id: string }) {
       actions={pipeline ? (
         <PipelineDetailHeaderActions
           canEdit={canEdit}
+          readOnlyReason={pipelineReadOnlyReason(pipeline, { orgId: user?.organizationId, canWrite: can('pipelines:write') })}
           canWriteTemplate={canWriteTemplate}
+          canDuplicate={can('pipelines:write')}
+          onDuplicate={() => void router.push(`/dashboard/pipelines?duplicate=${encodeURIComponent(pipeline.id)}`)}
           triggering={triggering}
           hasRuns={!!executions && executions.length > 0}
           onTrigger={handleTrigger}
@@ -191,6 +195,16 @@ function PipelineDetail({ id }: { id: string }) {
           hasEvents={pipeline.registration.hasEvents}
           runnerCanDeploy={canEdit && deployability?.pipelineId === pipeline.id && deployability.canDeploy}
           onRegister={can('pipeline_registry:write') ? () => setRegisterMode('register') : undefined}
+        />
+      )}
+      {/* Made from a template: which one, and whether it has changed since. */}
+      {pipeline?.templateId && (
+        <PipelineTemplateNotice
+          className="mb-4"
+          pipeline={pipeline}
+          viewerOrgId={user?.organizationId}
+          canEdit={canEdit}
+          onReviewed={reloadPipeline}
         />
       )}
       {/* Registered under names other than the pipeline's: runners can't reach it. */}

@@ -23,6 +23,7 @@ import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { formatDate } from '@/lib/format';
 import { isInPublicDirectory, LISTING_STATE } from '@/lib/ecosystem';
+import { listingUsage } from '@/lib/plugin-installs';
 import { pluginPagePath } from '@/lib/public-directory/links';
 import type { ListingVersionView, ListingView } from '@/types/ecosystem';
 import { RequestListingUpdateDialog } from './RequestListingUpdateDialog';
@@ -59,6 +60,27 @@ export function PublisherListingsPanel({ canPublish, canManage }: Props) {
   }, []);
   const [pending, setPending] = useState<Pending | null>(null);
   const [targetHandle, setTargetHandle] = useState('');
+  // Templates (the org's and the catalog's) that reference the listing a yank
+  // or a deprecation is about: they keep naming it, so the dialog says how many.
+  // Read only while such a dialog is open; on failure the line is left out.
+  const versionAction = pending?.kind === 'yank' || pending?.kind === 'deprecate' ? pending : null;
+  const templateUsageQ = useFetch(async () => {
+    if (!versionAction) return null;
+    try {
+      return (await api.getPluginUsage()).data?.templateCounts ?? {};
+    } catch {
+      return null;
+    }
+  }, [versionAction?.listing.id]);
+  const templatesUsing = versionAction && templateUsageQ.data ? listingUsage(versionAction.listing, templateUsageQ.data) : 0;
+  const templatesNote = versionAction && templatesUsing > 0 ? (
+    <p data-testid="templates-using">
+      <Link href={`/dashboard/templates?plugin=${encodeURIComponent(versionAction.listing.name)}`} className="text-link">
+        {templatesUsing} template{templatesUsing === 1 ? '' : 's'}
+      </Link>{' '}
+      you can see reference{templatesUsing === 1 ? 's' : ''} {versionAction.listing.name}: every new pipeline made from {templatesUsing === 1 ? 'it' : 'them'} meets this change too.
+    </p>
+  ) : null;
 
   const close = () => { setPending(null); setTargetHandle(''); };
 
@@ -251,7 +273,7 @@ export function PublisherListingsPanel({ canPublish, canManage }: Props) {
         <EcosystemActionDialog
           title="Request a yank"
           action={`Yank ${pending.listing.name} v${pending.version.version}`}
-          details={<p>A yanked version stops resolving for new synths; pinned consumers get an error explaining why. For an immediate effect while the request is reviewed, pause the version.</p>}
+          details={<><p>A yanked version stops resolving for new synths; pinned consumers get an error explaining why. For an immediate effect while the request is reviewed, pause the version.</p>{templatesNote}</>}
           reasonLabel="Reason"
           reasonRequired
           stepUp={false}
@@ -269,7 +291,7 @@ export function PublisherListingsPanel({ canPublish, canManage }: Props) {
         <EcosystemActionDialog
           title="Deprecate this version?"
           action={`Deprecate ${pending.listing.name} v${pending.version.version}`}
-          details={<p>The version keeps resolving, but every lookup of it warns with your message — point users at the version to move to. This takes effect immediately and can’t be undone from here.</p>}
+          details={<><p>The version keeps resolving, but every lookup of it warns with your message — point users at the version to move to. This takes effect immediately and can’t be undone from here.</p>{templatesNote}</>}
           reasonLabel="Deprecation message"
           reasonHint={`Shown to everyone who resolves this version (at most ${DEPRECATION_MESSAGE_MAX} characters).`}
           reasonRequired

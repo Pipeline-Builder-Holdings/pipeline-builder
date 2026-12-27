@@ -3245,6 +3245,11 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
     coveredBy: 'Run / cancel a pipeline execution',
     why: 'Apply on a remediation upgrade proposal banner in the Plugin security tab (src/components/pipeline/security/RemediationUpgradesPanel.tsx, api.applyPipelineRemediationUpgrade): disabled with a reason unless canWritePipeline (pipelines:write + ownership), the same gate and page as Run pipeline. Moves the step through the plugin-upgrades apply path; audited pipeline.plugin.upgraded.',
   },
+  'pipeline POST /pipelines/:id/template-review': {
+    category: 'same-control',
+    coveredBy: 'Run / cancel a pipeline execution',
+    why: 'Mark as reviewed on the "template has changed since" notice of the pipeline detail page (src/components/pipeline/detail/PipelineTemplateNotice.tsx, api.reviewPipelineTemplateChanges): shown only with canEdit (canWritePipeline: pipelines:write + ownership), the same gate and page as Run pipeline. Moves the pipeline\'s template baseline, never its props; audited pipeline.update with details.templateReview.',
+  },
   'pipeline POST /pipelines/:id/remediation-upgrades/:upgradeId/dismiss': {
     category: 'same-control',
     coveredBy: 'Run / cancel a pipeline execution',

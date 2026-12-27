@@ -1,6 +1,6 @@
 // GENERATED FROM docs/pipelines.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 92091089ffa23cc0f50b7aed1a3392378ac45db415c3ef4012eb3c5c408914d0
+// SOURCE-SHA256: e30fbc10848780d75aa075c66c9c9e4eefa9c812d375dcc7c6996cc2377469a1
 // SPDX-License-Identifier: Apache-2.0
 import { GitBranch } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -42,9 +42,33 @@ export const pipelinesTopic: HelpTopic = {
         {
           "type": "text",
           "content": "A Check runs as you edit and says what would refuse the create. The footer's main action is Create only; its menu holds Create and deploy, which deploys through the account connector shown under Deploy with and needs a two-factor session. See Developer Guide: AI Prompt."
+        },
+        {
+          "type": "text",
+          "content": "To start from a template, use Templates → Use template. The pipeline remembers the template and version it was made from, and its detail page says when the template has changed since."
+        },
+        {
+          "type": "text",
+          "content": "Duplicate a pipeline"
+        },
+        {
+          "type": "text",
+          "content": "A pipeline's detail page has Duplicate. It opens the Wizard with a copy of that pipeline's config, minus the project, pipeline name and source repository, which you fill in. Saving creates a new pipeline; the original is unchanged. A pipeline you can't edit (another org's, or read-only for you) can still be duplicated, and the page says why it is read-only."
+        },
+        {
+          "type": "text",
+          "content": "Creation source"
+        },
+        {
+          "type": "text",
+          "content": "Each pipeline records how it was made: manual (Wizard or upload), ai (Git URL or prompt), template, cdk (the CLI) or bulk (the bulk-create API). The adoption report groups pipelines by it. An API client may declare creationSource: manual | ai | cdk; template and bulk are set by the platform. Overwriting a pipeline with --upsert keeps its original source."
         }
       ],
-      "anchor": "create-via-dashboard"
+      "anchor": "create-via-dashboard",
+      "subAnchors": [
+        "duplicate-a-pipeline",
+        "creation-source"
+      ]
     },
     {
       "id": "create-via-cli",
@@ -82,6 +106,10 @@ export const pipelinesTopic: HelpTopic = {
         {
           "type": "text",
           "content": "See Pipeline naming for how the project and organization name the CodePipeline and its stack."
+        },
+        {
+          "type": "text",
+          "content": "Add \"templateId\": \"<id>\" to record that the props came from a template (the instantiate endpoint's output). The template must be one you can read, or the create fails with 404. POST /api/pipelines/{id}/template-review records that you reviewed a template's newer version, which clears the detail page's notice. It doesn't change the props."
         }
       ],
       "anchor": "create-via-rest-api"

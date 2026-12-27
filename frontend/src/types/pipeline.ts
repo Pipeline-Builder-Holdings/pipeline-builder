@@ -51,6 +51,10 @@ export interface CreatePipelineData {
   keywords?: string[];
   props: BuilderProps;
   visibility?: Visibility;
+  /** The template the props were rendered from; the server records it (and sets creation source `template`). */
+  templateId?: string;
+  /** How the props were authored, for the adoption report (default `manual`). */
+  creationSource?: 'manual' | 'ai' | 'cdk';
 }
 
 /**
@@ -102,6 +106,16 @@ export interface Pipeline {
   deletedBy?: string;
   /** When the retention sweep removes the tombstone (it keeps one that may still be deployed past it). */
   purgeAfter?: string | null;
+
+  /** How it came to exist (null on a row from before this was stamped). */
+  creationSource?: PipelineCreationSource | null;
+  /** The template it was made from (kept past a rename or delete); null when none. */
+  templateId?: string | null;
+  templateName?: string | null;
+  /** The template version it was made from, or last reviewed against. */
+  templateVersion?: number | null;
+  /** That version's body, for the "what changed" view. */
+  templateSnapshot?: PipelineTemplateSnapshot | null;
 }
 
 /**
@@ -304,7 +318,20 @@ export interface PipelineTemplate {
   /** Soft-delete tombstone fields (set when deleted; powers "recently deleted"). */
   deletedAt?: string | null;
   deletedBy?: string | null;
+  /** Up by one each time the body (props or inputs) changes. */
+  version: number;
+  /** Live pipelines in the caller's org made from this template (list and detail reads). */
+  usageCount?: number;
 }
+
+/** A template's body as one version of it stood (kept on a pipeline made from it). */
+export interface PipelineTemplateSnapshot {
+  props: BuilderProps;
+  inputs: TemplateInput[];
+}
+
+/** How a pipeline came to exist (`creation_source`). A client declares manual, ai or cdk; the server sets template and bulk. */
+export type PipelineCreationSource = 'manual' | 'template' | 'ai' | 'bulk' | 'cdk';
 
 /**
  * Typed views for AI-generated BuilderProps structure.

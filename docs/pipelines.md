@@ -25,6 +25,16 @@ From the Pipelines page, click **Create pipeline**. The dialog has four tabs:
 
 A Check runs as you edit and says what would refuse the create. The footer's main action is **Create only**; its menu holds **Create and deploy**, which deploys through the account connector shown under **Deploy with** and needs a two-factor session. See [Developer Guide: AI Prompt](developer-guide.md#2-ai-prompt).
 
+To start from a [template](developer-portal.md#golden-path-templates), use **Templates → Use template**. The pipeline remembers the template and version it was made from, and its detail page says when the template has changed since.
+
+### Duplicate a pipeline
+
+A pipeline's detail page has **Duplicate**. It opens the Wizard with a copy of that pipeline's config, minus the project, pipeline name and source repository, which you fill in. Saving creates a new pipeline; the original is unchanged. A pipeline you can't edit (another org's, or read-only for you) can still be duplicated, and the page says why it is read-only.
+
+### Creation source
+
+Each pipeline records how it was made: `manual` (Wizard or upload), `ai` (Git URL or prompt), `template`, `cdk` (the CLI) or `bulk` (the bulk-create API). The adoption report groups pipelines by it. An API client may declare `creationSource: manual | ai | cdk`; `template` and `bulk` are set by the platform. Overwriting a pipeline with `--upsert` keeps its original source.
+
 ## Create via CLI
 
 The file is the pipeline config (see the configuration structure below). Your organization is set by the platform.
@@ -66,6 +76,8 @@ curl -X POST https://<your-platform>/api/pipelines \
 ```
 
 See [Pipeline naming](developer-guide.md#pipeline-naming) for how the project and organization name the CodePipeline and its stack.
+
+Add `"templateId": "<id>"` to record that the props came from a template (the instantiate endpoint's output). The template must be one you can read, or the create fails with 404. `POST /api/pipelines/{id}/template-review` records that you reviewed a template's newer version, which clears the detail page's notice. It doesn't change the props.
 
 ## Deploy to AWS
 
