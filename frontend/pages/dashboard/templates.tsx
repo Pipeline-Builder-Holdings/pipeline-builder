@@ -3,16 +3,20 @@
 
 import { Badge } from '@/components/ui/Badge';
 import { visibilityColor, visibilityRung } from '@/components/ui/visibility-rungs';
-import { useState, useEffect, useCallback, useId } from 'react';
+import { useState, useEffect, useCallback, useId, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
-import { LayoutTemplate, RefreshCw, Sparkles, Upload, Trash2, Pencil } from 'lucide-react';
+import { LayoutTemplate, RefreshCw, Sparkles, Upload, Trash2, Pencil, Copy } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { useFetch } from '@/hooks/useFetch';
 import { useUrlTab } from '@/hooks/useUrlTab';
 import { AccessDenied } from '@/components/ui/AccessDenied';
 import { useToast } from '@/components/ui/Toast';
-import { formatError } from '@/lib/constants';
+import { formatError, SYSTEM_ORG_ID } from '@/lib/constants';
+import { isSystemOrgActive } from '@/lib/ecosystem-access';
+import { useDebounce } from '@/hooks/useDebounce';
+import { SearchInput } from '@/components/ui/SearchInput';
+import { FilterSelect } from '@/components/ui/FilterSelect';
 import { LoadingPage } from '@/components/ui/Loading';
 import { DashboardLayout } from '@/components/ui/DashboardLayout';
 import { IconButton } from '@/components/ui/IconButton';
@@ -66,6 +70,22 @@ function booleanDefault(value: string | number | boolean): boolean {
 const DELETED_VIEWS = ['active', 'deleted'] as const;
 
 /**
+ * The page's two tabs (`?tab=`): your org's templates, and the catalog other
+ * orgs share with you (the system org's public starters, a parent org's).
+ * Each maps to the list's server-side `scope`, so paging and totals are per tab.
+ */
+const SCOPE_TABS = ['mine', 'catalog'] as const;
+type ScopeTab = (typeof SCOPE_TABS)[number];
+/** A caller in the system org OWNS the system catalog: it is their "mine". */
+const MINE_ONLY = ['mine'] as const;
+const SCOPE_OF: Record<ScopeTab, 'own' | 'catalog'> = { mine: 'own', catalog: 'catalog' };
+
+/** Who shares a catalog template: the platform's own starters, or the parent org. */
+function catalogSource(t: PipelineTemplate): string {
+  return (t.orgId ?? '').toLowerCase() === SYSTEM_ORG_ID ? 'System' : 'Parent org';
+}
+
+/**
  * Golden-path templates gallery. Browse the shared catalog, fill a template's
  * declared inputs, and instantiate it into a real pipeline (the instantiate
  * endpoint renders the props; creation goes through the normal pipeline-create
@@ -93,6 +113,22 @@ export default function TemplatesPage() {
 
   const [editTarget, setEditTarget] = useState<PipelineTemplate | null>(null);
 
+  // My templates / Catalog. The system org owns the catalog, so it has no
+  // Catalog tab. Leaving a tab drops the Recently-deleted view (a My-templates view).
+  const ownsCatalog = isSystemOrgActive(user);
+  // Start on the tab a deep link names, so its first fetch is the right scope.
+  const linkedCatalog = !ownsCatalog && router.query.tab === 'catalog';
+  const [scopeTab, setScopeTab] = useUrlTab<ScopeTab>('tab', ownsCatalog ? MINE_ONLY : SCOPE_TABS, linkedCatalog ? 'catalog' : 'mine', { clearOnSelect: ['view'] });
+  const onCatalog = scopeTab === 'catalog';
+
+  // Search (debounced, server-side `name`) and category, within the active tab.
+  const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search.trim(), 300);
+  const [category, setCategory] = useState('');
+  // Categories offered: every one seen in this tab so far (the server has no
+  // category list), so filtering never removes the option in use.
+  const seenCategories = useRef<Record<ScopeTab, Set<string>>>({ mine: new Set(), catalog: new Set() });
+
   // Mirrors the backend gate on PUT/DELETE /pipeline-templates/:id: both routes
   // need templates:write and scope to the caller's org (another org's template —
   // the system catalog, a parent org's — is read-only here); then the ladder: a
@@ -109,12 +145,36 @@ export default function TemplatesPage() {
   const [page, setPage] = useState({ offset: 0, limit: TEMPLATE_PAGE_SIZE });
   const { data, loading, error: fetchError, refetch: fetchAll } = useFetch(async () => {
     if (!isReady) return null;
-    const res = await api.listPipelineTemplates({ limit: String(page.limit), offset: String(page.offset), includeTotal: 'true' });
+    const res = await api.listPipelineTemplates({
+      limit: String(page.limit),
+      offset: String(page.offset),
+      includeTotal: 'true',
+      scope: SCOPE_OF[scopeTab],
+      ...(debouncedSearch ? { name: debouncedSearch } : {}),
+      ...(category ? { category } : {}),
+    });
     if (!res.success || !res.data) throw new Error('Failed to load templates');
-    return res.data;
-  }, [isReady, page.offset, page.limit], { keepPreviousData: true });
+    return { ...res.data, tab: scopeTab, filtered: !!debouncedSearch || !!category };
+  }, [isReady, page.offset, page.limit, scopeTab, debouncedSearch, category], { keepPreviousData: true });
   const templates: PipelineTemplate[] = data?.templates ?? [];
   const total = data?.pagination?.total ?? templates.length;
+  if (data) for (const t of data.templates) if (t.category) seenCategories.current[data.tab].add(t.category);
+  const categoryOptions = [...new Set([...seenCategories.current[scopeTab], ...(category ? [category] : [])])].sort();
+
+  // A new tab or filter starts on page 1.
+  useEffect(() => { setPage((p) => (p.offset === 0 ? p : { ...p, offset: 0 })); }, [scopeTab, debouncedSearch, category]);
+  // The category filter belongs to one tab.
+  useEffect(() => { setCategory(''); }, [scopeTab]);
+
+  // First visit with no tab in the URL: an org with no templates of its own
+  // opens on the Catalog instead of an empty page. Decided once, on the first
+  // unfiltered My-templates answer.
+  const landed = useRef(false);
+  useEffect(() => {
+    if (landed.current || !router.isReady || !data || data.tab !== 'mine' || data.filtered) return;
+    landed.current = true;
+    if (!router.query.tab && !ownsCatalog && data.pagination?.total === 0 && deletedView === 'active') setScopeTab('catalog');
+  }, [data, router.isReady, router.query.tab, ownsCatalog, deletedView, setScopeTab]);
   const error = fetchError ? formatError(fetchError, 'Failed to load templates') : null;
   // A delete that emptied the last page steps back one page instead of
   // stranding the viewer on an empty one.
@@ -216,6 +276,34 @@ export default function TemplatesPage() {
     await instantiate.run(selected);
   };
 
+  // Duplicate a catalog template into this org as a private draft, so it can be
+  // changed (catalog cards are read-only). The full record is read first: the
+  // list may project fields away.
+  const duplicate = useMutation({
+    fn: async (t: PipelineTemplate) => {
+      const full = await api.getPipelineTemplate(t.id);
+      const src = full.success && full.data ? full.data.template : t;
+      const res = await api.createPipelineTemplate({
+        name: src.name,
+        ...(src.description ? { description: src.description } : {}),
+        keywords: src.keywords ?? [],
+        category: src.category,
+        visibility: 'private',
+        props: src.props,
+        inputs: src.inputs ?? [],
+      });
+      if (!res.success || !res.data) throw new Error((res as { message?: string }).message || 'Failed to duplicate template');
+      return res.data.template;
+    },
+    errorFallback: 'Failed to duplicate template',
+    toast: { error: true },
+    onSuccess: (created) => {
+      toast.success(`Copied “${created.name}” to My templates as a private draft`);
+      setScopeTab('mine');
+      void fetchAll();
+    },
+  });
+
   // `useDelete` also owns the step-up replay: a delete refused pending re-auth
   // refreshes the list once the person confirms, instead of toasting an error.
   const del = useDelete<PipelineTemplate>(
@@ -261,8 +349,18 @@ export default function TemplatesPage() {
       }
     >
       <div className="page-section">
-        {/* Active / Recently-deleted tabs (restore is write-gated). */}
-        {canWrite && (
+        {/* My templates / Catalog (the system org owns the catalog: no second tab). */}
+        {!ownsCatalog && (
+          <TabBar ariaLabel="Template sources"
+            className="mb-4"
+            items={[{ id: 'mine', label: 'My templates' }, { id: 'catalog', label: 'Catalog' }]}
+            activeId={scopeTab}
+            onSelect={(id) => setScopeTab(id as ScopeTab)}
+          />
+        )}
+
+        {/* Active / Recently-deleted tabs (restore is write-gated; deletes are your own templates only). */}
+        {canWrite && !onCatalog && (
           <TabBar ariaLabel="Template lists"
             className="mb-4"
             items={[{ id: 'active', label: 'Active' }, { id: 'deleted', label: 'Recently deleted' }]}
@@ -271,7 +369,7 @@ export default function TemplatesPage() {
           />
         )}
 
-        {canWrite && deletedView === 'deleted' ? (
+        {canWrite && !onCatalog && deletedView === 'deleted' ? (
           <RecentlyDeletedPanel
             resource="template"
             onRestored={fetchAll}
@@ -280,6 +378,23 @@ export default function TemplatesPage() {
             canRestoreRow={(r) => (r.visibility === 'public' ? canPublish : canWrite)}
           />
         ) : (
+        <>
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            onClear={() => setSearch('')}
+            placeholder={onCatalog ? 'Search the catalog…' : 'Search your templates…'}
+            aria-label="Search templates"
+            containerClassName="flex-1 min-w-[12rem]"
+          />
+          {categoryOptions.length > 0 && (
+            <FilterSelect aria-label="Filter by category" value={category} onChange={(e) => setCategory(e.target.value)}>
+              <option value="">All categories</option>
+              {categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
+            </FilterSelect>
+          )}
+        </div>
         <ResourceList<PipelineTemplate>
           loading={loading}
           error={error}
@@ -289,25 +404,46 @@ export default function TemplatesPage() {
           onPageChange={(offset) => setPage((p) => ({ ...p, offset }))}
           onPageSizeChange={(limit) => setPage({ offset: 0, limit })}
           errorTitle="Failed to load templates"
-          emptyState={{
+          emptyState={data?.filtered ? {
+            icon: LayoutTemplate,
+            title: 'No matching templates',
+            description: 'No template in this tab matches your search or category.',
+            action: <Button variant="secondary" onClick={() => { setSearch(''); setCategory(''); }}>Clear filters</Button>,
+          } : onCatalog ? {
+            icon: LayoutTemplate,
+            title: 'No shared templates yet',
+            description: isSuperAdmin
+              ? 'The catalog shows the system org\'s public templates. Load the samples with deploy/bin/load-templates.sh (it skips any template whose plugins are not in the plugin catalog).'
+              : 'Templates the platform or your parent organization share with you appear here.',
+            action: canWrite ? (
+              <Button variant="secondary" onClick={() => setScopeTab('mine')}>Go to My templates</Button>
+            ) : undefined,
+          } : {
             icon: LayoutTemplate,
             title: 'No templates yet',
             // Actionable empty state: explain the value, then offer the two ways
             // in. Read-only users can't publish, so they get context instead of
             // dead buttons.
             description: canWrite
-              ? 'Golden-path templates let anyone spin up a governed pipeline by filling a few fields. Create one from an existing pipeline, or import a template file to get started — new templates start private, so you can iterate before sharing them with your org.'
-              : 'Your own private drafts, templates shared with your org, and the shared system catalog all appear here. Ask an org admin to share one.',
-            action: canWrite ? (
+              ? 'Golden-path templates let anyone spin up a governed pipeline by filling a few fields. Create one from an existing pipeline, import a template file, or copy one from the catalog — new templates start private, so you can iterate before sharing them with your org.'
+              : 'Your own private drafts and templates shared with your org appear here. Ask an org admin to share one, or use one from the catalog.',
+            action: (
               <div className="flex flex-wrap items-center justify-center gap-2">
-                <Button onClick={() => setShowCreate(true)}>
-                  <LayoutTemplate className="w-4 h-4 mr-1.5" /> Create your first template
-                </Button>
-                <Button variant="secondary" onClick={() => setShowImport(true)}>
-                  <Upload className="w-4 h-4 mr-1.5" /> Import
-                </Button>
+                {canWrite && (
+                  <Button onClick={() => setShowCreate(true)}>
+                    <LayoutTemplate className="w-4 h-4 mr-1.5" /> Create your first template
+                  </Button>
+                )}
+                {canWrite && (
+                  <Button variant="secondary" onClick={() => setShowImport(true)}>
+                    <Upload className="w-4 h-4 mr-1.5" /> Import
+                  </Button>
+                )}
+                {!ownsCatalog && (
+                  <Button variant="secondary" onClick={() => setScopeTab('catalog')}>Browse the catalog</Button>
+                )}
               </div>
-            ) : undefined,
+            ),
           }}
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -317,11 +453,27 @@ export default function TemplatesPage() {
                   <h3 className="font-semibold text-fg">{t.name}</h3>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="text-2xs px-2 py-0.5 rounded bg-surface-muted/50 text-fg-muted">{t.category}</span>
+                    {onCatalog && (
+                      <span title="Shared with your organization; read-only here — duplicate it to change it">
+                        <Badge color="blue" className="text-2xs">{catalogSource(t)}</Badge>
+                      </span>
+                    )}
                     {/* The one visibility ladder (tint and who it reaches), as every other surface reads it. */}
                     <span title={`${visibilityRung(t.visibility)?.label ?? t.visibility} — ${visibilityRung(t.visibility)?.meaning ?? 'unknown visibility'}`}>
                       <Badge color={visibilityColor(t.visibility)} className="text-2xs">{t.visibility}</Badge>
                     </span>
-                    {canManage(t) && (
+                    {onCatalog && canWrite && (
+                      <IconButton
+                        onClick={() => void duplicate.run(t)}
+                        title="Duplicate to my templates"
+                        aria-label={`Duplicate template ${t.name} to my templates`}
+                        tone="primary"
+                        disabled={duplicate.pending}
+                      >
+                        <Copy className="w-4 h-4" />
+                      </IconButton>
+                    )}
+                    {!onCatalog && canManage(t) && (
                       <IconButton
                         onClick={() => setEditTarget(t)}
                         title="Edit template"
@@ -331,7 +483,7 @@ export default function TemplatesPage() {
                         <Pencil className="w-4 h-4" />
                       </IconButton>
                     )}
-                    {canManage(t) && (
+                    {!onCatalog && canManage(t) && (
                       <IconButton
                         onClick={() => del.open(t)}
                         title="Delete template"
@@ -354,6 +506,7 @@ export default function TemplatesPage() {
             ))}
           </div>
         </ResourceList>
+        </>
         )}
       </div>
 
