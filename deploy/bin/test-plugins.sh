@@ -114,6 +114,21 @@ _lint_plugin() {
     });' <<<"$report")
 }
 
+# `docker build "$@"`, output to log file $1. A registry that answers 429 (an
+# anonymous pull limit, e.g. public.ecr.aws's "Data limit exceeded" on shared
+# CI runner IPs) is retried with backoff; any other failure returns at once.
+_docker_build_retrying() {
+  local log="$1"; shift
+  local wait
+  for wait in 30 90 180 0; do
+    docker build "$@" > "$log" 2>&1 && return 0
+    grep -qiE 'toomanyrequests|429 Too Many Requests' "$log" || return 1
+    [ "$wait" -eq 0 ] && return 1
+    log_info "Registry rate-limited the pull (429); retrying in ${wait}s"
+    sleep "$wait"
+  done
+}
+
 # Each plugin README documents its build args in a table row shaped
 #   | `TOOL_VERSION` | `1.2.3` | ... |
 # Those numbers are hand-written, so they drift silently every time a pin moves:
@@ -215,7 +230,7 @@ test_plugin() {
     log_info "Building Docker image: ${tag}"
     # Quiet on success, but keep the output: a bare "Docker build failed" in CI
     # says nothing about WHICH step broke, so the tail is printed on failure.
-    if docker build --progress plain -t "$tag" "$plugin_dir" > "$build_log" 2>&1; then
+    if _docker_build_retrying "$build_log" --progress plain -t "$tag" "$plugin_dir"; then
       rm -f "$build_log"
       log_pass "Docker build successful"
 

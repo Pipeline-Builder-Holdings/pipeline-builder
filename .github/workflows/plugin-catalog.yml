@@ -189,8 +189,20 @@ jobs:
               [ "$p" = toolchain/pipeline-bootstrap ] \
                 && sed -nE 's/^version:[[:space:]]*"?([0-9]+\.[0-9]+\.[0-9]+)"?[[:space:]]*$/pipeline-bootstrap:\1/p' "$(pdir "$p")/plugin-spec.yaml"
             done | grep -oE 'plugin-[a-z0-9-]+-base:1\.0|pipeline-bootstrap:[0-9]+\.[0-9]+\.[0-9]+' | sort -u || true)"
+          # A registry 429 (public.ecr.aws's anonymous "Data limit exceeded",
+          # shared runner IPs) is retried with backoff; any other failure fails.
+          build() {
+            local wait log; log="$(mktemp)"
+            for wait in 30 90 180 0; do
+              if docker build "$@" 2>&1 | tee "$log"; then return 0; fi
+              grep -qiE 'toomanyrequests|429 Too Many Requests' "$log" || return 1
+              [ "$wait" -eq 0 ] && return 1
+              echo "::warning::registry rate-limited the pull (429); retrying in ${wait}s"
+              sleep "$wait"
+            done
+          }
           echo "::group::plugin-base:26.10"
-          docker build --progress plain -t plugin-base:26.10 deploy/plugins/_base/_plugin-base
+          build --progress plain -t plugin-base:26.10 deploy/plugins/_base/_plugin-base
           echo "::endgroup::"
           for tag in $needed; do
             case "$tag" in
@@ -198,7 +210,7 @@ jobs:
               *) name="${tag%%:*}"; ctx="deploy/plugins/_base/_${name#plugin-}" ;;
             esac
             echo "::group::${tag}"
-            docker build --progress plain -t "$tag" "$ctx"
+            build --progress plain -t "$tag" "$ctx"
             echo "::endgroup::"
           done
 
