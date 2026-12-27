@@ -96,7 +96,11 @@ three-rung sharing model, stored as a `visibility` column:
 
 `public` never crosses tenant boundaries on its own: it means "beyond just me,
 within my org tree". The only globally-visible content is what lives in the
-**system org**, which is a superadmin action.
+**system org**, which is a superadmin action. Two entities opt out of that
+system-org reach: a system-org **pipeline** stays the platform's own (another
+org could neither deploy nor edit it; templates are the shareable form), and a
+system-org **plugin** reaches other orgs only as an Official listing through an
+install. A team still sees its parent org's `public` pipelines and plugins.
 
 **Create-time defaults differ per entity**, deliberately — the ladder is
 identical, only the starting rung differs:

@@ -35,7 +35,11 @@ import {
 } from '../database/drizzle-schema.js';
 
 // Query builder instances
-const pipelineBuilder = new AccessControlQueryBuilder(schema.pipeline);
+// A pipeline is bound to its org's accounts, source and secrets, so another
+// org can neither deploy nor edit it: system-org pipelines are the platform's
+// own, not a catalog (templates are the shareable form). A team still sees its
+// parent org's `public` pipelines, read-only.
+const pipelineBuilder = new AccessControlQueryBuilder(schema.pipeline, { systemCatalog: false });
 // A system-org plugin reaches other orgs only as an Official LISTING, resolved
 // through the org's (explicit or implicit) install — see plugin-resolution.ts —
 // never through `visibility = 'public'` on its `plugins` row.
@@ -76,11 +80,11 @@ function activeDefault(conditions: SQL[], col: AnyColumn, isActive: unknown, has
  *
  * Access control is the shared three-rung `visibility` ladder — see
  * `AccessControlQueryBuilder.buildAccessControl` for the full predicate.
- * `parentOrgId` (org → team hierarchy) widens the catalog view so a team org
- * also sees its parent's public pipelines.
+ * `parentOrgId` (org → team hierarchy) widens the view so a team org also
+ * sees its parent's public pipelines. System-org pipelines reach no other org.
  *
  * @param filter - Pipeline filter criteria
- * @param orgId - User's organization ID (optional — anonymous gets system public only)
+ * @param orgId - User's organization ID (optional — anonymous gets none)
  * @param parentOrgId - Parent org ID when the caller is a team (optional)
  * @returns Array of SQL conditions
  */

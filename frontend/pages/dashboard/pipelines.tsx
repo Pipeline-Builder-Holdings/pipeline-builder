@@ -58,7 +58,7 @@ const DELETED_VIEWS = ['active', 'deleted'] as const;
 
 /** Pipeline management page. Lists, creates, edits, and deletes CI/CD pipelines with filtering and sorting. */
 export default function PipelinesPage() {
-  const { accessDenied, user, isReady, isAuthenticated, isSuperAdmin, can } = useAuthGuard();
+  const { accessDenied, user, organizations, isReady, isAuthenticated, isSuperAdmin, can } = useAuthGuard();
   const toast = useToast();
   const canViewPublic = isSuperAdmin;
   // Fine-grained RBAC: write controls (create/edit/delete/bulk/select) unlock
@@ -130,8 +130,8 @@ export default function PipelinesPage() {
     (err) => list.setError(formatError(err, 'Failed to delete pipeline')),
   );
 
-  // Backend already returns the right scope (own org + system-public catalog)
-  // for non-admins. No client-side filter — see resource-helpers.mapCommonParams.
+  // Backend already returns the right scope (own org + a team's parent-org
+  // public pipelines) for non-admins. No client-side filter — see resource-helpers.mapCommonParams.
   const filteredPipelines = list.data;
 
   // Always-on result feedback + current-page exception surfacing. The list is
@@ -314,6 +314,7 @@ export default function PipelinesPage() {
     canWriteRow,
     onEdit: setEditPipeline,
     onDelete: openDelete,
+    parentOrgId: (organizations ?? []).find((o) => o.id === user?.organizationId)?.parentOrgId,
   });
 
   // ── Render ──

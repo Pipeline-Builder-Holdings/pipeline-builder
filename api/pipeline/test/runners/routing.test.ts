@@ -88,10 +88,10 @@ describe('routeExecution (runners are the only path)', () => {
     expect(deps.fetchMock).not.toHaveBeenCalled();
   });
 
-  // The read ladder also returns the system org's PUBLIC pipelines (and a team's
-  // parent's public ones): visible, but not the caller's to run or stop — the
-  // deploy and remediation routes already refuse them. No runner is asked.
-  it('a visible pipeline of ANOTHER org (system-org public sample) is 404 NOT_FOUND, no runner asked', async () => {
+  // The read ladder also returns a team's parent-org PUBLIC pipelines: visible,
+  // but not the caller's to run or stop — the deploy and remediation routes
+  // already refuse them. No runner is asked.
+  it('a visible pipeline of ANOTHER org (a parent-org public one) is 404 NOT_FOUND, no runner asked', async () => {
     const deps = testDeps();
     addRunner(deps);
     mockFindById.mockResolvedValue({ id: PIPE, orgId: '000000000000000000000001' });
