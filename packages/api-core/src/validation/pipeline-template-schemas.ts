@@ -33,6 +33,8 @@ export const PipelineTemplateFilterSchema = BaseFilterSchema.extend({
   keyword: z.string().min(1).optional(),
   orgId: z.string().min(1).optional(),
   visibility: VisibilitySchema.optional(),
+  /** `own`: the caller's org's templates (the "My templates" tab); `catalog`: other orgs' public ones (system, parent). Absent: both. */
+  scope: z.enum(['own', 'catalog']).optional(),
 });
 
 /** Create a pipeline template (author a golden path). */

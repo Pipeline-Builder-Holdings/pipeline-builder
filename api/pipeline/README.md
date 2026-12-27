@@ -58,7 +58,7 @@ The service listens on port `3000`. The API gateway (nginx) routes `/api/pipelin
 | POST | `/pipelines/generate/from-url/stream` | Analyze a Git repo URL and stream generation (proposes missing plugins) |
 | POST | `/pipelines/analyze/from-url` | Repository analysis only, no AI call |
 | POST | `/pipelines/generate/missing-plugins` | Create the placeholder plugins the user confirmed (`plugins:write`) |
-| GET | `/pipeline-templates` | List templates (`templates:read`) |
+| GET | `/pipeline-templates` | List templates (`templates:read`). `?scope=own` = your org's templates, `?scope=catalog` = other orgs' public ones (system, parent); no scope = both |
 | GET | `/pipeline-templates/deleted` | List the org's soft-deleted templates |
 | GET | `/pipeline-templates/:id` | Get a template |
 | POST | `/pipeline-templates/:id/instantiate` | Render a template into pipeline `props` |

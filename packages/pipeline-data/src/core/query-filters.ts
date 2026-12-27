@@ -52,6 +52,8 @@ export interface PipelineTemplateFilter extends CommonFilter {
   readonly category?: string;
   /** Keyword search within the keywords JSONB array. */
   readonly keyword?: string;
+  /** `own` = the caller's org's templates; `catalog` = other orgs' public ones (system, parent). */
+  readonly scope?: 'own' | 'catalog';
   // Sharing rung + viewer context are inherited from CommonFilter.
 }
 

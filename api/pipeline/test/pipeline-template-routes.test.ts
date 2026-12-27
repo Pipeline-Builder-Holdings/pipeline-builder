@@ -123,6 +123,16 @@ describe('reads', () => {
     expect(bad.status).toHaveBeenCalledWith(400);
   });
 
+  it('passes the My templates / Catalog scope through to the service', async () => {
+    svc.findPaginated.mockResolvedValue({ data: [], total: 0, limit: 10, offset: 0, hasMore: false });
+    for (const scope of ['own', 'catalog']) {
+      const r = res();
+      await handler('get', '/')(req({ query: { scope } }), r);
+      expect(r.status).toHaveBeenCalledWith(200);
+      expect(svc.findPaginated).toHaveBeenLastCalledWith(expect.objectContaining({ scope }), 'acme', expect.anything(), undefined);
+    }
+  });
+
   it('lists the deleted templates the viewer may see (another member\'s private draft hidden)', async () => {
     svc.findDeleted.mockResolvedValue([template, { ...template, id: 't-2', visibility: 'private', createdBy: 'someone-else' }, { ...template, id: 't-3', visibility: 'private', createdBy: 'user-1' }]);
     const r = res();
