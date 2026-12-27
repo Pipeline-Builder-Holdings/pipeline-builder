@@ -450,18 +450,8 @@ export default function TemplatesPage() {
             {templates.map((t) => (
               <Card key={t.id} className="flex flex-col p-4">
                 <div className="flex items-start justify-between gap-2">
-                  <h3 className="font-semibold text-fg">{t.name}</h3>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-2xs px-2 py-0.5 rounded bg-surface-muted/50 text-fg-muted">{t.category}</span>
-                    {onCatalog && (
-                      <span title="Shared with your organization; read-only here — duplicate it to change it">
-                        <Badge color="blue" className="text-2xs">{catalogSource(t)}</Badge>
-                      </span>
-                    )}
-                    {/* The one visibility ladder (tint and who it reaches), as every other surface reads it. */}
-                    <span title={`${visibilityRung(t.visibility)?.label ?? t.visibility} — ${visibilityRung(t.visibility)?.meaning ?? 'unknown visibility'}`}>
-                      <Badge color={visibilityColor(t.visibility)} className="text-2xs">{t.visibility}</Badge>
-                    </span>
+                  <h3 className="font-semibold text-fg min-w-0 break-words">{t.name}</h3>
+                  <div className="flex items-center gap-1 shrink-0">
                     {onCatalog && canWrite && (
                       <IconButton
                         onClick={() => void duplicate.run(t)}
@@ -494,6 +484,19 @@ export default function TemplatesPage() {
                       </IconButton>
                     )}
                   </div>
+                </div>
+                {/* Badges on their own row: beside the name they squeezed it to a word per line. */}
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  <span className="text-2xs px-2 py-0.5 rounded bg-surface-muted/50 text-fg-muted">{t.category}</span>
+                  {onCatalog && (
+                    <span title="Shared with your organization; read-only here — duplicate it to change it">
+                      <Badge color="blue" className="text-2xs">{catalogSource(t)}</Badge>
+                    </span>
+                  )}
+                  {/* The one visibility ladder (tint and who it reaches), as every other surface reads it. */}
+                  <span title={`${visibilityRung(t.visibility)?.label ?? t.visibility} — ${visibilityRung(t.visibility)?.meaning ?? 'unknown visibility'}`}>
+                    <Badge color={visibilityColor(t.visibility)} className="text-2xs">{t.visibility}</Badge>
+                  </span>
                 </div>
                 {t.description && <p className="mt-1 text-sm text-fg-muted line-clamp-3">{t.description}</p>}
                 <div className="mt-2 text-xs text-fg-subtle">{(t.inputs?.length ?? 0)} input{(t.inputs?.length ?? 0) === 1 ? '' : 's'}</div>
