@@ -101,7 +101,7 @@ describe('the Git URL review', () => {
   it('asks for the source connection and submits the chosen one, branch and trigger', async () => {
     const { onSubmit } = await generate();
     const connection = await screen.findByLabelText(/Source connection/);
-    expect(screen.getAllByText(/a codestar source needs connectionArn/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Paste the ARN of an AWS CodeConnections connection/).length).toBeGreaterThan(0);
     fireEvent.change(connection, { target: { value: ARN } });
     fireEvent.change(screen.getByLabelText('Branch'), { target: { value: 'develop' } });
     fireEvent.click(screen.getByRole('switch', { name: 'Run on push' }));

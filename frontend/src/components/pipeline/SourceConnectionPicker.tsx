@@ -15,7 +15,12 @@
  *    in another account or region than the runner deploys to.
  * When the runner can't list (no runner, an out-of-date one, unreachable,
  * deploys not shared, rate limited, or the read failed) it is the paste field
- * with the reason. The choice made for the person is `defaultSourcePick`'s.
+ * with the reason — and, on github.com, a line saying the stored-token choice
+ * needs that listing (with no runner: where to set one up), since the token is
+ * a secret in the deploy account and is never typed into this form. A public
+ * repository gets a line saying it needs a connection or token too: CodePipeline
+ * authenticates to the Git host even for a public repository. The choice made
+ * for the person is `defaultSourcePick`'s.
  *
  * The create review follows the "Deploy with" runner / region; the edit page
  * reads the stored pipeline's options (its last deploy's runner). When that
@@ -26,6 +31,7 @@
  */
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { ExternalLink } from 'lucide-react';
 import {
   githubOwnerProblem, githubTokenStoreCommand, MAX_SOURCE_CONNECTIONS, providerForHost, repositoryLocation, SOURCE_CONNECTION_PROVIDERS, type RepoVisibility,
@@ -41,6 +47,8 @@ import { Select } from '@/components/ui/Select';
 import { TAP_TARGET } from '@/components/ui/responsive';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useFetch } from '@/hooks/useFetch';
+import { useOptionalAuth } from '@/hooks/useAuth';
+import { hasPermission } from '@/lib/auth-helpers';
 import { useEventCallback } from '@/hooks/useLatest';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
@@ -131,6 +139,9 @@ export function SourceConnectionPicker({
   // Where a chosen source was cleared from (`<account> · <region>`), said once until the next choice.
   const [clearedFor, setClearedFor] = useState<string | null>(null);
   const isGitHub = !!location && providerForHost(location.host) === 'github';
+  // Account connectors is an org-settings page: link to it only for someone who can open it.
+  const auth = useOptionalAuth();
+  const canSetUpConnector = !!auth?.user && hasPermission(auth.user, 'org_settings:write');
 
   // A new listing for another account / region: a choice it can't serve is cleared.
   const listingKey = options ? `${options.runnerAccountId} · ${options.region}` : null;
@@ -216,6 +227,17 @@ export function SourceConnectionPicker({
 
   if (!location) return pasteField('Source connection *');
 
+  const providerName = GIT_PROVIDER_NAME[providerForHost(location.host)] ?? location.host;
+  // Not having to authenticate for a public repository is the natural guess; CodePipeline does.
+  // Said outright for a repository known to be public, as one general line when
+  // the form doesn't know (prompt, wizard), and not at all for a private one.
+  const publicRepoNote = repoVisibility !== 'private' && (
+    <p className="text-xs text-fg-subtle" data-testid="public-repo-note">
+      {repoVisibility === 'public' ? 'A public repository needs this too' : 'A connection or token is needed even for a public repository'}
+      : the pipeline runs in AWS CodePipeline, which must sign in to {providerName} even to read a public repository.
+    </p>
+  );
+
   if (read.error && !answer) {
     return (
       <div className="space-y-2" data-testid="source-connection-picker">
@@ -240,6 +262,19 @@ export function SourceConnectionPicker({
           {SOURCE_OPTIONS_UNAVAILABLE_COPY[answer.reason]}
         </p>
         {pasteField('Source connection *')}
+        {isGitHub && (
+          <p className="text-xs text-fg-subtle" data-testid="github-token-needs-connector">
+            {answer.reason === 'no_runner' ? (
+              <>
+                To read it with a stored GitHub token instead, the org needs an account connector: the token is a secret in your AWS account, never typed here, and the connector finds it.
+                {' '}{canSetUpConnector
+                  ? <>Set one up under <Link href="/dashboard/runners" className="action-link">Account connectors</Link>.</>
+                  : 'Ask an org admin to set one up.'}
+              </>
+            ) : 'A stored GitHub token is offered here too, once your connections can be listed.'}
+          </p>
+        )}
+        {publicRepoNote}
       </div>
     );
   }
@@ -249,7 +284,6 @@ export function SourceConnectionPicker({
   const token = isGitHub ? listing.githubToken : null;
   const owner = location.owner;
   const storeCommand = githubTokenStoreCommand(githubOwnerProblem(owner) === null ? owner : undefined, listing.region);
-  const providerName = GIT_PROVIDER_NAME[providerForHost(location.host)] ?? location.host;
 
   return (
     <div className="space-y-2" data-testid="source-connection-picker">
@@ -323,6 +357,8 @@ export function SourceConnectionPicker({
       )}
 
       {showPaste && pasteField('Connection ARN *')}
+
+      {publicRepoNote}
 
       {listing.connections.length === 0 && !token && (
         <Callout variant="info">

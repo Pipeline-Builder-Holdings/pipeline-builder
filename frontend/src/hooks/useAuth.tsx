@@ -599,6 +599,15 @@ export function AuthProvider({ children, deferInit = false }: { children: ReactN
 /**
  * Hook to access auth context
  */
+/**
+ * The auth context, or undefined outside an AuthProvider — for a shared
+ * component that only tailors copy to the user (and must render anywhere),
+ * where {@link useAuth}'s throw would be wrong.
+ */
+export function useOptionalAuth() {
+  return useContext(AuthContext);
+}
+
 export function useAuth() {
   const context = useContext(AuthContext);
   if (context === undefined) {
