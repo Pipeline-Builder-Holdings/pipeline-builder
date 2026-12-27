@@ -9,6 +9,16 @@ set -euo pipefail
 # file over it, so re-running the loader refreshes every sample to what ships in
 # deploy/samples/templates. A refreshed template counts as succeeded.
 #
+# Before each upload the loader asks the plugin catalog for every plugin the
+# template's steps name (name + pinned version). A template whose plugins are not
+# all there is SKIPPED and named in the output: init-platform loads templates by
+# default but plugins only on request, and a catalog starter whose pipelines
+# cannot resolve their plugins is worse than none. When the catalog cannot be
+# asked at all, the template is uploaded anyway, with a warning.
+#
+# A sample removed from deploy/samples/templates is NOT deleted from an installed
+# platform: the loader only creates and refreshes by name.
+#
 # Usage:
 #   ./load-templates.sh                                        # defaults to https://localhost:8443
 #   PLATFORM_BASE_URL=https://host ./load-templates.sh         # custom platform URL
@@ -26,6 +36,7 @@ DRY_RUN=false
 SUCCEEDED=0
 FAILED=0
 SKIPPED=0
+SKIPPED_NAMES=""
 TOTAL=0
 
 # ---- Argument parsing ----
@@ -49,6 +60,36 @@ while [ $# -gt 0 ]; do
 done
 
 # ---- Helper functions ----
+
+# missing_plugins <template.json> — print, one per line, each plugin the template
+#   references (`name@version`, or `name`) that the platform's plugin catalog does
+#   not hold as an active row. Returns 2 when the catalog could not be asked for
+#   any one of them, so the caller can upload rather than drop the template.
+missing_plugins() {
+  local _file="$1" _refs _name _ver _resp _rc=0
+  _refs=$(jq -r '[.. | objects | select(has("plugin")) | .plugin
+      | if type == "string" then [., ""] else [(.filter.name // .name), (.filter.version // "")] end
+      | @tsv] | unique | .[]' "$_file" 2>/dev/null) || return 2
+  while IFS="$(printf '\t')" read -r _name _ver; do
+    [ -n "$_name" ] || continue
+    if [ -n "$_ver" ]; then
+      _resp=$(_curl_authed -s --insecure --max-time 60 --get "${PLATFORM_BASE_URL}/api/plugins" \
+        --data-urlencode "name=${_name}" --data-urlencode "nameMatch=exact" --data-urlencode "version=${_ver}" \
+        --data-urlencode "isActive=true" --data-urlencode "limit=1" 2>/dev/null) || { _rc=2; continue; }
+    else
+      _resp=$(_curl_authed -s --insecure --max-time 60 --get "${PLATFORM_BASE_URL}/api/plugins" \
+        --data-urlencode "name=${_name}" --data-urlencode "nameMatch=exact" \
+        --data-urlencode "isActive=true" --data-urlencode "limit=1" 2>/dev/null) || { _rc=2; continue; }
+    fi
+    if ! printf '%s' "$_resp" | jq -e '.data.plugins | type == "array"' >/dev/null 2>&1; then
+      _rc=2; continue
+    fi
+    printf '%s' "$_resp" | jq -e '.data.plugins | length > 0' >/dev/null 2>&1 || echo "${_name}${_ver:+@${_ver}}"
+  done <<EOF_REFS
+${_refs}
+EOF_REFS
+  return "$_rc"
+}
 
 upload_template() {
   local template_dir="$1"
@@ -169,13 +210,28 @@ for template_dir in "$TEMPLATES_DIR"/*/; do
     continue
   fi
 
-  upload_template "$template_dir"
+  _missing=""; _check=0
+  _missing=$(missing_plugins "${template_dir}/template.json") || _check=$?
+  if [ -n "$_missing" ]; then
+    echo "    SKIP (plugins not in the catalog: $(printf '%s' "$_missing" | tr '\n' ' ' | sed 's/ $//'))"
+    SKIPPED=$((SKIPPED + 1))
+    SKIPPED_NAMES="${SKIPPED_NAMES}  $(basename "$template_dir"): $(printf '%s' "$_missing" | tr '\n' ' ' | sed 's/ $//')
+"
+  else
+    [ "$_check" = 2 ] && echo "    WARN could not check this template's plugins against the catalog; uploading anyway"
+    upload_template "$template_dir"
+  fi
   remaining=$((TOTAL - PROCESSED))
   [ "$UPLOAD_DELAY" -gt 0 ] && [ "$remaining" -gt 0 ] && sleep "$UPLOAD_DELAY"
 done
 
 DURATION=$(( $(date +%s) - START_TIME ))
 print_summary "$TOTAL" "$SUCCEEDED" "$FAILED" "$SKIPPED" "$DURATION"
+if [ -n "$SKIPPED_NAMES" ]; then
+  echo ""
+  echo "Skipped (load these plugins, e.g. LOAD_PLUGINS=y, then re-run this loader):"
+  printf '%s' "$SKIPPED_NAMES"
+fi
 
 echo ""
 echo "=== Done ==="

@@ -22,6 +22,7 @@ deploy/local/docker/bin/setup.sh                      # or minikube / aws target
 # 2. Register the admin + optionally load plugins/samples/compliance
 #    Loading is env-gated (or prompted on a TTY), NOT a flag:
 #    LOAD_PLUGINS / LOAD_COMPLIANCE / LOAD_TEMPLATES = y|n
+#    (LOAD_TEMPLATES defaults to y; the other two default to n)
 LOAD_PLUGINS=y deploy/bin/init-platform.sh docker     # target: docker|minikube|ec2|eks
 ```
 

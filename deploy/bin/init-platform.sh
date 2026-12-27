@@ -698,8 +698,10 @@ fi
 
 # Load pipeline templates
 echo ""
-# Env-overridable (LOAD_TEMPLATES=y|n) for non-interactive runs; prompt on a TTY when unset.
-prompt_toggle LOAD_TEMPLATES "Load sample pipeline templates? [y/N]"
+# Env-overridable (LOAD_TEMPLATES=y|n); prompt on a TTY when unset. Defaults to ON
+# (unlike plugins/compliance): the samples are the system template catalog every
+# org's Templates page shows, and the load is cheap and idempotent (409 → refresh).
+prompt_toggle LOAD_TEMPLATES "Load sample pipeline templates? [Y/n]" y
 if _truthy "$LOAD_TEMPLATES"; then
   # Template create runs the same plugin/template validation as pipeline create —
   # wait for both services so the load doesn't race a still-starting compliance

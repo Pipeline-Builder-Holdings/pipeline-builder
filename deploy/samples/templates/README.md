@@ -43,7 +43,8 @@ bash bin/load-templates.sh --dry-run    # validate the files, upload nothing
 ```
 
 Templates land in the reserved `system` org as `public`, so every logged-in org
-sees them in the golden-path catalog. A name that already exists comes back as
+sees them on the Templates page's Catalog tab. A template whose plugins are not
+all in the plugin catalog is skipped (and named), so load plugins first. A name that already exists comes back as
 HTTP 409; the loader then updates that template from the file, so re-running it
 refreshes the samples to what ships here.
 
