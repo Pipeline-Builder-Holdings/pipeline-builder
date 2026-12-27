@@ -35,6 +35,12 @@ export const PipelineTemplateFilterSchema = BaseFilterSchema.extend({
   visibility: VisibilitySchema.optional(),
   /** `own`: the caller's org's templates (the "My templates" tab); `catalog`: other orgs' public ones (system, parent). Absent: both. */
   scope: z.enum(['own', 'catalog']).optional(),
+  /**
+   * Only templates that reference this plugin (by name, unqualified or under
+   * any publisher) in a stage step or as the synth plugin: the plugin
+   * catalog's "Used in N templates" link.
+   */
+  plugin: z.string().min(1).max(255).optional(),
 });
 
 /** Create a pipeline template (author a golden path). */

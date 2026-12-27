@@ -95,6 +95,17 @@ describe('pipeline-template visibility ladder', () => {
       expect(buildPipelineTemplateConditions({ category: 'backend' }, 'org-1').length).toBeGreaterThan(base);
       expect(buildPipelineTemplateConditions({ keyword: 'java' }, 'org-1').length).toBeGreaterThan(base);
       expect(buildPipelineTemplateConditions({ lifecycle: 'production' }, 'org-1').length).toBeGreaterThan(base);
+      expect(buildPipelineTemplateConditions({ plugin: 'trivy' }, 'org-1').length).toBeGreaterThan(base);
+    });
+
+    it('plugin: a template whose stage steps or synth reference the plugin by name, bound not inlined', () => {
+      const { sql, params } = render({ plugin: "trivy' OR 1=1 --" }, 'org-1');
+      expect(sql).toContain('EXISTS');
+      expect(sql).toContain("->'stages'");
+      expect(sql).toContain("->'synth'->'plugin'");
+      expect(sql).toContain("refs.ref->>'name' = $");
+      expect(params).toContain("trivy' OR 1=1 --");
+      expect(sql).not.toContain('OR 1=1');
     });
   });
 });

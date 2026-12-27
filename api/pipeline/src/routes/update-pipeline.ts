@@ -10,6 +10,7 @@ import { alignPipelineUpdateIdentity, auditedChanges, buildPipelineUpdateData, c
 import { recordPipelineResolution } from '../helpers/plugin-contract-check.js';
 import { electionRefusal } from '../helpers/remediation-settings.js';
 import { pipelineService } from '../services/pipeline-service.js';
+import { pipelineTemplateService } from '../services/pipeline-template-service.js';
 
 /**
  * The update body plus the optimistic-concurrency token: `expectedUpdatedAt` is
@@ -170,6 +171,45 @@ export function createUpdatePipelineRoutes(): Router {
     }
 
     return sendSuccess(res, 200, { pipeline: normalizeArrayFields(updated, ['keywords']), ...pluginWarningsField(check.pluginWarnings) });
+  }));
+
+  // POST /pipelines/:id/template-review — "I've seen what the template changed":
+  // the pipeline's template baseline moves to the template's current version
+  // and body, so the "updated since" notice clears until the next change. The
+  // pipeline's own props are untouched (nothing is applied from the template).
+  router.post('/:id/template-review', requirePermission('pipelines:write'), audited('pipeline.update'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
+    const id = getParam(req.params, 'id');
+    if (!id) return sendBadRequest(res, 'Pipeline ID is required.', ErrorCode.MISSING_REQUIRED_FIELD);
+
+    const existing = await pipelineService.findById(id, orgId);
+    if (!existing) return sendEntityNotFound(res, 'Pipeline');
+    if (!requireVisibilityWriteAccess(req, res, existing, userId, 'pipelines:publish')) return;
+    if (!existing.templateId) return sendBadRequest(res, 'This pipeline was not created from a template.', ErrorCode.VALIDATION_ERROR);
+
+    const template = await pipelineTemplateService.findById(existing.templateId, orgId, req.user?.parentOrganizationId);
+    if (!template) return sendEntityNotFound(res, 'Template');
+
+    const updated = await pipelineService.update(id, {
+      templateName: template.name,
+      templateVersion: template.version,
+      templateSnapshot: { props: template.props, inputs: template.inputs ?? [] },
+    }, orgId, userId);
+    if (!updated) return sendEntityNotFound(res, 'Pipeline');
+
+    ctx.log('COMPLETED', 'Reviewed template changes', { id, from: existing.templateVersion, to: template.version });
+    recordAudit({
+      action: 'pipeline.update',
+      actorId: actorId({ userId }),
+      orgId,
+      targetType: 'pipeline',
+      targetId: id,
+      details: {
+        pipelineName: updated.pipelineName,
+        fields: ['templateVersion'],
+        templateReview: { templateId: template.id, from: existing.templateVersion, to: template.version },
+      },
+    });
+    return sendSuccess(res, 200, { pipeline: normalizeArrayFields(updated, ['keywords']) });
   }));
 
   return router;

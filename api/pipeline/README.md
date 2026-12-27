@@ -25,10 +25,11 @@ The service listens on port `3000`. The API gateway (nginx) routes `/api/pipelin
 | GET | `/pipelines/find` | Find a single pipeline by query filter |
 | GET | `/pipelines/deleted` | List the org's soft-deleted pipelines |
 | GET | `/pipelines/:id` | Get pipeline by ID (`?resolve=true` expands templates) plus its deploy registration |
-| POST | `/pipelines` | Create a pipeline (consumes `pipelines` quota; `?upsert=true` overwrites a taken slot) |
+| POST | `/pipelines` | Create a pipeline (consumes `pipelines` quota; `?upsert=true` overwrites a taken slot). `templateId` records the template it was made from (404 when unreadable); stamps `creationSource` |
 | POST | `/pipelines/validate` | Run every create-time check without writing |
 | PUT | `/pipelines/:id` | Update a pipeline (`isDefault: true` promotes it) |
 | DELETE | `/pipelines/:id` | Soft-delete a pipeline |
+| POST | `/pipelines/:id/template-review` | Record the template's current version and body as reviewed (clears the "template updated" notice; props unchanged) |
 | POST | `/pipelines/:id/restore` | Restore a soft-deleted pipeline (step-up) |
 | POST | `/pipelines/:id/purge` | Hard-delete a tombstone (step-up; `?force=true` when still registered) |
 | POST | `/pipelines/bulk/create` | Bulk create (`bulk_operations` gate) |
@@ -58,8 +59,9 @@ The service listens on port `3000`. The API gateway (nginx) routes `/api/pipelin
 | POST | `/pipelines/generate/from-url/stream` | Analyze a Git repo URL and stream generation (proposes missing plugins) |
 | POST | `/pipelines/analyze/from-url` | Repository analysis only, no AI call |
 | POST | `/pipelines/generate/missing-plugins` | Create the placeholder plugins the user confirmed (`plugins:write`) |
-| GET | `/pipeline-templates` | List templates (`templates:read`). `?scope=own` = your org's templates, `?scope=catalog` = other orgs' public ones (system, parent); no scope = both |
+| GET | `/pipeline-templates` | List templates (`templates:read`). `?scope=own` = your org's templates, `?scope=catalog` = other orgs' public ones (system, parent); no scope = both. `?plugin=<name>` = templates that use the plugin. Each entry carries `version` and `usageCount` |
 | GET | `/pipeline-templates/deleted` | List the org's soft-deleted templates |
+| GET | `/pipeline-templates/plugin-check` | `?ids=` (≤ 50): per template, the plugins your org can't resolve |
 | GET | `/pipeline-templates/:id` | Get a template |
 | POST | `/pipeline-templates/:id/instantiate` | Render a template into pipeline `props` |
 | POST | `/pipeline-templates` | Author a template (`templates:write`) |

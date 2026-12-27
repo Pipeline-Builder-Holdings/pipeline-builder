@@ -68,6 +68,12 @@ jest.unstable_mockModule('../src/services/pipeline-service.js', () => ({
   },
 }));
 
+// The template a create names (its read and the stored provenance are covered in create-provenance-pglite.test.ts).
+const mockFindTemplate = jest.fn<AnyFn>().mockResolvedValue(null);
+jest.unstable_mockModule('../src/services/pipeline-template-service.js', () => ({
+  pipelineTemplateService: { findById: (...a: unknown[]) => mockFindTemplate(...a) },
+}));
+
 // The election check (its SQL is covered in create-remediation-election-pglite.test.ts).
 const mockElectionRefusal = jest.fn<AnyFn>().mockResolvedValue(null);
 jest.unstable_mockModule('../src/helpers/remediation-settings.js', () => ({
@@ -267,6 +273,33 @@ describe('POST /pipelines (create)', () => {
       }),
     }),
     );
+  });
+
+  it('stamps how it was made: manual by default, the declared source otherwise', async () => {
+    mockCreateAsDefault.mockResolvedValue({ id: 'uuid-1', visibility: 'org' });
+    await handler(mockReq(), mockRes());
+    expect(mockCreateAsDefault.mock.calls[0]![0]).toMatchObject({ creationSource: 'manual' });
+    expect(mockCreateAsDefault.mock.calls[0]![0]).not.toHaveProperty('templateId');
+    await handler(mockReq({ body: { ...mockReq().body, creationSource: 'ai' } }), mockRes());
+    expect(mockCreateAsDefault.mock.calls[1]![0]).toMatchObject({ creationSource: 'ai' });
+  });
+
+  it('a templateId: the template as the caller reads it is recorded; one it cannot read is a 404 before quota', async () => {
+    mockCreateAsDefault.mockResolvedValue({ id: 'uuid-1', visibility: 'org' });
+    mockFindTemplate.mockResolvedValueOnce({ id: 't-1', name: 'node-service', version: 4, props: { a: 1 }, inputs: [] });
+    await handler(mockReq({ body: { ...mockReq().body, templateId: 't-1' } }), mockRes());
+    expect(mockFindTemplate).toHaveBeenCalledWith('t-1', expect.any(String), undefined);
+    expect(mockCreateAsDefault.mock.calls[0]![0]).toMatchObject({
+      creationSource: 'template', templateId: 't-1', templateName: 'node-service', templateVersion: 4, templateSnapshot: { props: { a: 1 }, inputs: [] },
+    });
+
+    jest.clearAllMocks();
+    mockFindTemplate.mockResolvedValueOnce(null);
+    const res = mockRes();
+    await handler(mockReq({ body: { ...mockReq().body, templateId: 't-gone' } }), res);
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(mockReserveQuota).not.toHaveBeenCalled();
+    expect(mockCreateAsDefault).not.toHaveBeenCalled();
   });
 
   it('returns 400 TEMPLATE_CONTRACT_VIOLATION listing each step, before reserving quota', async () => {

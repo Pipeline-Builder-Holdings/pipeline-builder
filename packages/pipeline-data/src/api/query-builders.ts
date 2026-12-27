@@ -280,6 +280,20 @@ export function buildPipelineTemplateConditions(
     conditions.push(eq(schema.pipelineTemplate.lifecycle, filter.lifecycle as Lifecycle));
   }
 
+  // A template that references the plugin: any stage step's plugin, or synth's.
+  if (filter.plugin !== undefined) {
+    const props = schema.pipelineTemplate.props;
+    conditions.push(sql`EXISTS (
+      SELECT 1 FROM (
+        SELECT step->'plugin' AS ref
+          FROM jsonb_array_elements(COALESCE(${props}->'stages', '[]'::jsonb)) AS stage,
+               jsonb_array_elements(COALESCE(stage->'steps', '[]'::jsonb)) AS step
+        UNION ALL
+        SELECT ${props}->'synth'->'plugin'
+      ) refs WHERE refs.ref->>'name' = ${filter.plugin}
+    )`);
+  }
+
   return conditions;
 }
 

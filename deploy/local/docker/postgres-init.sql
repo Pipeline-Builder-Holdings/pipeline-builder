@@ -351,6 +351,14 @@ CREATE TABLE IF NOT EXISTS pipelines (    -- Identity & Audit Fields
     creation_source VARCHAR(20)
         CONSTRAINT pipeline_creation_source_check
         CHECK (creation_source IS NULL OR creation_source IN ('manual', 'template', 'ai', 'bulk', 'cdk')),
+    -- The template this pipeline was made from, as it stood then: id and name
+    -- (kept past a rename or delete), the template version it was made from or
+    -- last reviewed against, and that version's { props, inputs }. No foreign
+    -- key: a purged template leaves its pipelines as they are.
+    template_id UUID,
+    template_name VARCHAR(255),
+    template_version INTEGER,
+    template_snapshot JSONB,
     props JSONB NOT NULL DEFAULT '{}',
 
     -- Developer-portal catalog metadata (ownership / lifecycle / classification)
@@ -402,6 +410,9 @@ CREATE TABLE IF NOT EXISTS pipeline_templates (
     -- Template body (BuilderProps with {{ vars.* }} placeholders) + input contract
     props JSONB NOT NULL DEFAULT '{}',
     inputs JSONB NOT NULL DEFAULT '[]',
+    -- Up by one whenever an update changes props or inputs (the body a pipeline
+    -- is made from), and metadata edits leave it.
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
 
     -- Developer-portal catalog metadata
     owner_id TEXT,
@@ -851,6 +862,9 @@ CREATE TABLE IF NOT EXISTS pipeline_events (    id UUID PRIMARY KEY DEFAULT gen_
 CREATE INDEX IF NOT EXISTS plugin_owner_idx ON plugins(org_id, owner_id);
 CREATE INDEX IF NOT EXISTS plugin_lifecycle_idx ON plugins(org_id, lifecycle);
 CREATE INDEX IF NOT EXISTS pipeline_owner_idx ON pipelines(org_id, owner_id);
+-- A template's "used by N pipelines" count in the caller's org.
+CREATE INDEX IF NOT EXISTS pipeline_template_id_idx ON pipelines(org_id, template_id)
+    WHERE deleted_at IS NULL AND template_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS pipeline_lifecycle_idx ON pipelines(org_id, lifecycle);
 
 -- ============================================================================

@@ -26,7 +26,7 @@ import { CoreConstants } from '@pipeline-builder/pipeline-core';
 import { Router } from 'express';
 import { z } from 'zod';
 import { checkPipelineUpdateCompliance, isComplianceRelevantUpdate } from '../helpers/pipeline-update-compliance.js';
-import { alignPipelineUpdateIdentity, auditedChanges, buildPipelineUpdateData, complianceBlockedDetails, createElectionRefusal, createOnePipeline, pipelineUpdateIdentityRefusal, pluginWarningsField, preparePipelineCreate, validatePipelineWrite, type PipelineWriteCheck, type PreparedPipelineCreate } from '../helpers/pipeline-write.js';
+import { alignPipelineUpdateIdentity, auditedChanges, buildPipelineUpdateData, complianceBlockedDetails, createElectionRefusal, createOnePipeline, pipelineUpdateIdentityRefusal, pluginWarningsField, preparePipelineCreate, resolveCreationProvenance, validatePipelineWrite, type CreationProvenance, type PipelineWriteCheck, type PreparedPipelineCreate } from '../helpers/pipeline-write.js';
 import { recordPipelineResolution } from '../helpers/plugin-contract-check.js';
 import type { PluginWarning } from '../helpers/plugin-save-check.js';
 import { electionRefusal } from '../helpers/remediation-settings.js';
@@ -113,6 +113,7 @@ export function createBulkPipelineRoutes(quotaService: QuotaService): Router {
       // the items already saved.
       let check: PipelineWriteCheck;
       let prepared: PreparedPipelineCreate;
+      let provenance: CreationProvenance;
       try {
         // Per-item templates + plugin contracts.
         check = await validatePipelineWrite(body, orgId, req.user?.parentOrganizationId);
@@ -128,6 +129,14 @@ export function createBulkPipelineRoutes(quotaService: QuotaService): Router {
           continue;
         }
         prepared = identity;
+
+        // The template an item names must be one the caller may read.
+        const resolved = await resolveCreationProvenance(body, orgId, req.user?.parentOrganizationId, { bulk: true });
+        if (!resolved) {
+          fail(i, 'Template not found.', { code: ErrorCode.NOT_FOUND });
+          continue;
+        }
+        provenance = resolved;
 
         // The item's plugin security fixes election — single-create's rule.
         const electionRejection = await createElectionRefusal(body, prepared, orgId, req.user?.parentOrganizationId);
@@ -147,7 +156,7 @@ export function createBulkPipelineRoutes(quotaService: QuotaService): Router {
         quotaService, orgId, type: 'pipelines', serviceName: 'pipeline', logWarn: ctx.log.bind(null, 'WARN'),
       }, async (slot) => {
         const outcome = await createOnePipeline(req, body, prepared, {
-          orgId, userId, serviceAuth: slot.serviceAuth, upsert, auditDetails: { bulk: true, batchId },
+          orgId, userId, serviceAuth: slot.serviceAuth, upsert, auditDetails: { bulk: true, batchId }, provenance,
         });
 
         if (outcome.status !== 'saved') {

@@ -408,6 +408,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | pipeline | POST | `/pipeline-templates/:id/purge` | `any(templates:write) + step-up(any)` |
 | pipeline | POST | `/pipeline-templates/:id/restore` | `any(templates:write) + step-up(any)` |
 | pipeline | GET | `/pipeline-templates/deleted` | `any(templates:read)` |
+| pipeline | GET | `/pipeline-templates/plugin-check` | `any(templates:read)` |
 | pipeline | GET | `/pipelines` | `any(pipelines:read)` |
 | pipeline | POST | `/pipelines` | `any(pipelines:write)` |
 | pipeline | POST | `/pipelines/internal/orgs/:orgId/purge` | `service-principal + internal(platform)` |
@@ -435,6 +436,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | pipeline | POST | `/pipelines/:id/restore` | `any(pipelines:write) + step-up(any)` |
 | pipeline | GET | `/pipelines/:id/scorecard` | `any(pipelines:read) + feature(advanced_reporting)` |
 | pipeline | GET | `/pipelines/:id/scorecard/history` | `any(pipelines:read) + feature(advanced_reporting)` |
+| pipeline | POST | `/pipelines/:id/template-review` | `any(pipelines:write)` |
 | pipeline | POST | `/pipelines/:pipelineId/executions` | `any(pipelines:write)` |
 | pipeline | POST | `/pipelines/:pipelineId/executions/:executionId/stop` | `any(pipelines:write)` |
 | pipeline | POST | `/pipelines/analyze/from-url` | `any(pipelines:write) + feature(ai_generation)` |

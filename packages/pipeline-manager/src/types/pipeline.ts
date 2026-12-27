@@ -118,6 +118,12 @@ export interface CreatePipelineRequest {
   props: PipelineProps;
 
   /**
+   * How the props were authored, for the platform's adoption report. The CLI
+   * sends `cdk`: a definition file, not the console's form or an AI draft.
+   */
+  creationSource?: 'cdk';
+
+  /**
    * Human-readable pipeline name
    */
   pipelineName?: string;

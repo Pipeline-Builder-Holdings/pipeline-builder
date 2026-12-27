@@ -24,6 +24,7 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 const mockFindById = jest.fn<AnyFn>();
 const mockExecute = jest.fn<AnyFn>();
 const mockTenantTx = jest.fn<AnyFn>();
+const mockSysadminRead = jest.fn<AnyFn>();
 
 // The listing half of lookup — unit-tested in ecosystem-installs.test.ts.
 // The real raw-result reader (a pure function), loaded before the module mock.
@@ -97,6 +98,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   // `withTenantTx(tx => tx.execute(...))`. The mock hands back a tx whose
   // execute funnels through the same mockExecute spy so per-test
   // mockExecute.mockResolvedValue(...) calls still drive responses.
+  runAsSysadminRead: (fn: () => unknown) => { mockSysadminRead(); return fn(); },
   withTenantTx: (fn: (tx: unknown) => unknown) => {
     mockTenantTx();
     return fn({ execute: (...args: unknown[]) => mockExecute(...args) });
@@ -173,8 +175,9 @@ describe('GET /plugins/plugin-usage', () => {
     const res = mockRes();
     await handler({ __orgId: 'org-a', query: {} } as any, res);
 
-    // The by-reference counts, then the per-version / per-digest usage — both scoped.
-    expect(mockExecute).toHaveBeenCalledTimes(2);
+    // The by-reference counts, the per-version / per-digest usage, then the
+    // template counts — all scoped.
+    expect(mockExecute).toHaveBeenCalledTimes(3);
     for (const call of mockExecute.mock.calls) {
       const strings = collectStrings(call[0]);
       // SQL text carries an explicit org predicate...
@@ -200,7 +203,8 @@ describe('GET /plugins/plugin-usage', () => {
     expect(res.json.mock.calls[0][0].data.counts).toEqual({ 'lint': 2, 'acme/lint': 1 });
     const strings = collectStrings(mockExecute.mock.calls[0][0]).join(' ');
     expect(strings).toContain("ref->>'publisher'");
-    expect(strings).toContain("p.props->'synth'->'plugin'");
+    expect(strings).toContain('p.props');
+    expect(strings).toContain("->'synth'->'plugin'");
   });
 
   it('returns counts map keyed by plugin name', async () => {
@@ -210,13 +214,13 @@ describe('GET /plugins/plugin-usage', () => {
         { ref_key: 'docker-build', cnt: '12' },
         { ref_key: 'pytest', cnt: '3' },
       ],
-    }).mockResolvedValueOnce({ rows: [] });
+    }).mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] });
     const res = mockRes();
     await handler({ __orgId: 'org-a', query: {} } as any, res);
 
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       success: true,
-      data: { counts: { 'snyk-scan': 5, 'docker-build': 12, 'pytest': 3 }, versions: [] },
+      data: { counts: { 'snyk-scan': 5, 'docker-build': 12, 'pytest': 3 }, templateCounts: {}, versions: [] },
     }));
   });
 
@@ -258,7 +262,7 @@ describe('GET /plugins/plugin-usage', () => {
     const res = mockRes();
     await handler({ __orgId: 'org-fresh', query: {} } as any, res);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
-      data: { counts: {}, versions: [] },
+      data: { counts: {}, templateCounts: {}, versions: [] },
     }));
   });
 
@@ -304,6 +308,35 @@ describe('GET /plugins/plugin-usage', () => {
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, max-age=30');
   });
 
+  /** A yank or a deprecation says which starters it touches. */
+  describe('templateCounts', () => {
+    it('counts the caller\'s visible templates per plugin, scoped to the org and the catalog', async () => {
+      mockExecute
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ ref_key: 'lint', cnt: '3' }, { ref_key: 'acme/trivy', cnt: 1 }] });
+      const res = mockRes();
+      await handler({ __orgId: 'org-a', query: {} } as any, res);
+      expect(res.json.mock.calls[0][0].data.templateCounts).toEqual({ 'lint': 3, 'acme/trivy': 1 });
+      const strings = collectStrings(mockExecute.mock.calls[2][0]);
+      const text = strings.join(' ');
+      expect(text).toContain('pipeline_templates');
+      expect(text).toContain('PRIVATE_RUNG(t)');
+      expect(strings).toContain('org-a');
+      expect(strings).toContain('000000000000000000000001');
+      // No parent: RLS already shows the system catalog, no widening.
+      expect(mockSysadminRead).not.toHaveBeenCalled();
+    });
+
+    it('with a parent org, adds its public templates and widens that read only', async () => {
+      mockExecute.mockResolvedValue({ rows: [] });
+      const res = mockRes();
+      await handler({ __orgId: 'org-a', user: { parentOrganizationId: 'Parent-Org' }, query: {} } as any, res);
+      expect(collectStrings(mockExecute.mock.calls[2][0])).toContain('parent-org');
+      expect(mockSysadminRead).toHaveBeenCalledTimes(1);
+    });
+  });
+
   /** Ask's "who does an upgrade affect": the pipelines on one plugin, with their steps. */
   describe('?name= — the pipelines using one plugin', () => {
     const PID = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
@@ -328,7 +361,8 @@ describe('GET /plugins/plugin-usage', () => {
         { id: PID(2), name: null, version: null, stepKeys: ['Test/scan'] },
       ]);
       expect(data.truncated).toBe(false);
-      expect(mockExecute).toHaveBeenCalledTimes(3);
+      // The three pipeline reads, then the template counts.
+      expect(mockExecute).toHaveBeenCalledTimes(4);
       const strings = collectStrings(mockExecute.mock.calls[2][0]);
       expect(strings.join(' ')).toContain('pipeline_plugin_resolution');
       expect(strings).toContain('org-a');
@@ -357,12 +391,12 @@ describe('GET /plugins/plugin-usage', () => {
       expect(collectNumbers(mockExecute.mock.calls[2][0])).toContain(51);
     });
 
-    it('without name, the answer is unchanged (no pipelines, no third read)', async () => {
+    it('without name, no pipelines list (no pipelines read)', async () => {
       mockExecute.mockResolvedValue({ rows: [] });
       const res = mockRes();
       await handler({ __orgId: 'org-a', query: {} } as any, res);
-      expect(res.json.mock.calls[0][0].data).toEqual({ counts: {}, versions: [] });
-      expect(mockExecute).toHaveBeenCalledTimes(2);
+      expect(res.json.mock.calls[0][0].data).toEqual({ counts: {}, templateCounts: {}, versions: [] });
+      expect(mockExecute).toHaveBeenCalledTimes(3);
     });
 
     it('refuses a caller without pipelines:read with 403 naming it, before any read', async () => {
@@ -387,12 +421,12 @@ describe('GET /plugins/plugin-usage', () => {
       expect(collectStrings(mockExecute.mock.calls[2][0]).join(' ')).toContain('PRIVATE_RUNG(p)');
     });
 
-    it('runs all three reads in ONE tenant transaction', async () => {
+    it('runs the three pipeline reads in ONE tenant transaction, the template counts in their own', async () => {
       mockExecute.mockResolvedValue({ rows: [] });
       const res = mockRes();
       await handler({ __orgId: 'org-a', query: { name: 'lint' } } as any, res);
-      expect(mockExecute).toHaveBeenCalledTimes(3);
-      expect(mockTenantTx).toHaveBeenCalledTimes(1);
+      expect(mockExecute).toHaveBeenCalledTimes(4);
+      expect(mockTenantTx).toHaveBeenCalledTimes(2);
     });
 
     it('restricts versions to the named plugin identity', async () => {

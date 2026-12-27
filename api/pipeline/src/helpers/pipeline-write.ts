@@ -42,9 +42,43 @@ import { electionRefusal } from './remediation-settings.js';
 import { checkToolchainPin } from './toolchain-pin-check.js';
 import { pipelineRegistryService } from '../services/pipeline-registry-service.js';
 import { pipelineService, type Pipeline, type PipelineInsert } from '../services/pipeline-service.js';
+import { pipelineTemplateService } from '../services/pipeline-template-service.js';
 
 export type PipelineCreateBody = z.infer<typeof PipelineCreateSchema>;
 export type PipelineUpdateBody = z.infer<typeof PipelineUpdateSchema>;
+
+/**
+ * How a new pipeline came to exist, as stored on it: `creation_source` for the
+ * adoption report and, when its props were rendered from a template, that
+ * template as it stood (id, name, version and `{ props, inputs }`).
+ */
+export type CreationProvenance = Pick<PipelineInsert, 'creationSource' | 'templateId' | 'templateName' | 'templateVersion' | 'templateSnapshot'>;
+
+/**
+ * The provenance a create stores. A `templateId` is looked up as the caller may
+ * read it (own org, a parent's public one, the system catalog): `null` when it
+ * is not there, which the route answers 404. Only the id comes from the client;
+ * the name, version and body are the stored template's. `bulk` marks the bulk
+ * route, which sets the source whatever the body declares.
+ */
+export async function resolveCreationProvenance(
+  body: Pick<PipelineCreateBody, 'templateId' | 'creationSource'>,
+  orgId: string,
+  parentOrgId: string | undefined,
+  opts: { bulk?: boolean } = {},
+): Promise<CreationProvenance | null> {
+  const declared = opts.bulk ? 'bulk' : (body.creationSource ?? 'manual');
+  if (!body.templateId) return { creationSource: declared };
+  const template = await pipelineTemplateService.findById(body.templateId, orgId, parentOrgId);
+  if (!template) return null;
+  return {
+    creationSource: opts.bulk ? 'bulk' : 'template',
+    templateId: template.id,
+    templateName: template.name,
+    templateVersion: template.version,
+    templateSnapshot: { props: template.props, inputs: template.inputs ?? [] },
+  };
+}
 
 const complianceClient = createComplianceClient();
 
@@ -495,7 +529,7 @@ export async function createOnePipeline(
   req: Request,
   body: PipelineCreateBody,
   prepared: PreparedPipelineCreate,
-  ctx: { orgId: string; userId: string; serviceAuth: string; upsert?: boolean; auditDetails?: Record<string, unknown> },
+  ctx: { orgId: string; userId: string; serviceAuth: string; upsert?: boolean; auditDetails?: Record<string, unknown>; provenance?: CreationProvenance },
 ): Promise<CreateOnePipelineOutcome> {
   const { orgId, userId, serviceAuth } = ctx;
   const { project, organization, pipelineName, visibility, props } = prepared;
@@ -561,6 +595,10 @@ export async function createOnePipeline(
       // (checked by createElectionRefusal): absent, an upsert's conflict set has
       // no such key and the stored value (e.g. set in the dashboard) is kept.
       ...(body.remediationUpgrades !== undefined ? { remediationUpgrades: body.remediationUpgrades } : {}),
+      // How it came to exist (and the template it was made from, if any). An
+      // upsert overwrite keeps the stored creation source; a template link is
+      // replaced only when this create carries one.
+      ...ctx.provenance,
     },
     actor,
     project,

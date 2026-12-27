@@ -12,7 +12,7 @@ import {
   type Visibility,
 } from '@pipeline-builder/api-core';
 import { sql } from 'drizzle-orm';
-import { boolean, varchar, pgTable, text, timestamp, uuid, index, uniqueIndex } from 'drizzle-orm/pg-core';
+import { boolean, integer, varchar, pgTable, text, timestamp, uuid, index, uniqueIndex } from 'drizzle-orm/pg-core';
 import { jsonb } from './jsonb.js';
 
 /**
@@ -56,6 +56,10 @@ export const pipelineTemplate = pgTable('pipeline_templates', {
   props: jsonb('props').$type<Record<string, unknown>>().notNull(),
   // Declared inputs (the `vars.*` contract a developer fills in to instantiate).
   inputs: jsonb('inputs').$type<TemplateInput[]>().default([]).notNull(),
+  // Goes up by one whenever an update changes `props` or `inputs` (the body a
+  // pipeline is made from), so a pipeline made from version N can be told the
+  // template has moved on. Metadata edits (name, description...) leave it.
+  version: integer('version').default(1).notNull(),
 
   // Developer-portal catalog metadata (ownership / lifecycle / classification)
   ownerId: text('owner_id'),
