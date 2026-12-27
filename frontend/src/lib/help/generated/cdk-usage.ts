@@ -1,6 +1,6 @@
 // GENERATED FROM docs/cdk-usage.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 74a57bb937a080ddf3032a55890efc205d69f2c11c7b8fd71a4e28830b683ccf
+// SOURCE-SHA256: 7cdfe86e0b7b131b2a74cbb3fb66712393c47b70e8248bf83645c1e3f24d842b
 // SPDX-License-Identifier: Apache-2.0
 import { Boxes } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -243,7 +243,7 @@ export const cdkUsageTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Without a token, a GitHub source authenticates with the org's Secrets Manager secret pipeline-builder/<orgId>/github-token (the PipelineBuilder orgId prop; DORA lead time reads the same secret). A token given explicitly must be a Secrets Manager reference (a SecretValue, a secret ARN or secretsmanager:<name>); a raw plaintext token is refused unless allowPlainTextToken: true, which bakes it into the template. Store the org secret once per account/region with pipeline-manager infra store-github-token --region <region> — it reads the token from stdin or a hidden prompt, checks it with GitHub and never echoes it. A synth with no orgId refuses a token-less GitHub source; there is no fallback to CDK's bare github-token secret. The connector deploy job checks the secret is there before CloudFormation runs (ACCOUNT_SECRETS_MISSING, naming this command)."
+          "content": "Without a token, a GitHub source authenticates with the org's Secrets Manager secret pipeline-builder/<orgId>/github-token (the PipelineBuilder orgId prop; DORA lead time reads the same secret). A token given explicitly must be a Secrets Manager reference (a SecretValue, a secret ARN or secretsmanager:<name>); a raw plaintext token is refused unless allowPlainTextToken: true, which bakes it into the template. The platform API is stricter: a pipeline or template saved through it (the Wizard's Token secret field included) may carry only a reference (arn:aws:secretsmanager:…, secretsmanager:<name> or a {{ … }} placeholder that resolves to one) and is refused with 400 PIPELINE_SOURCE_INVALID on synth.source.options.token otherwise, so a token is never stored in a pipeline record. Store the org secret once per account/region with pipeline-manager infra store-github-token --region <region> — it reads the token from stdin or a hidden prompt, checks it with GitHub and never echoes it. A synth with no orgId refuses a token-less GitHub source; there is no fallback to CDK's bare github-token secret. The connector deploy job checks the secret is there before CloudFormation runs (ACCOUNT_SECRETS_MISSING, naming this command)."
         },
         {
           "type": "text",

@@ -90,12 +90,13 @@ describe('SourceTypeEditor', () => {
     ]);
   });
 
-  it('GitHub: the token field is a masked text input and never autocompletes', () => {
+  it('GitHub: the token field takes a secret reference (never the token), and never autocompletes', () => {
     renderSource('github');
-    const token = screen.getByLabelText('Token (PAT)');
+    const token = screen.getByLabelText('Token secret');
     expect(token).toHaveAttribute('autocomplete', 'off');
-    change(token, 'ghp_x');
-    expect(token).toHaveValue('ghp_x');
+    expect(token).toHaveAttribute('placeholder', 'secretsmanager:github-token');
+    change(token, 'secretsmanager:acme-gh');
+    expect(token).toHaveValue('secretsmanager:acme-gh');
   });
 
   it('CodeStar: repo, branch, connection ARN, schedule and the clone-output flag', () => {
@@ -144,7 +145,7 @@ describe('SourceTypeEditor', () => {
     const out = JSON.parse(screen.getByTestId('synth').textContent!);
     expect(out.type).toBe('github');
     expect(out.github).toMatchObject({ repo: 'acme/web', branch: 'dev', trigger: 'AUTO', token: '' });
-    expect(screen.getByLabelText('Token (PAT)')).toHaveValue('');
+    expect(screen.getByLabelText('Token secret')).toHaveValue('');
   });
 
   it('the Wizard (no stored pipeline) keeps the plain Connection ARN field', () => {
