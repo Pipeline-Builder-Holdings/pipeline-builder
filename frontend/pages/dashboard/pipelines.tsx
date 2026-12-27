@@ -19,6 +19,7 @@ import { DashboardLayout } from '@/components/ui/DashboardLayout';
 import { RoleBanner } from '@/components/ui/RoleBanner';
 import { TabBar } from '@/components/ui/TabBar';
 import { Button } from '@/components/ui/Button';
+import { LinkButton } from '@/components/ui/LinkButton';
 import { DeleteConfirmModal } from '@/components/ui/DeleteConfirmModal';
 import { FilterInput } from '@/components/ui/FilterInput';
 import { FilterSelect } from '@/components/ui/FilterSelect';
@@ -182,8 +183,14 @@ export default function PipelinesPage() {
   const noPipelinesEmptyState = {
     icon: GitBranch,
     title: 'No pipelines yet',
-    description: 'Get started by creating your first pipeline, or fork one from the system catalog.',
-    action: canWrite ? <Button onClick={() => openCreate()}>Create pipeline</Button> : undefined,
+    // Shared starting points are templates (Templates → Catalog); pipelines have no catalog of their own.
+    description: can('templates:read') ? 'Create your first pipeline, or start from a template.' : 'Get started by creating your first pipeline.',
+    action: (
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        {canWrite && <Button onClick={() => openCreate()}>Create pipeline</Button>}
+        {can('templates:read') && <LinkButton variant="secondary" href="/dashboard/templates?tab=catalog">Browse templates</LinkButton>}
+      </div>
+    ),
   };
 
   /**
