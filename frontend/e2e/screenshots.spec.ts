@@ -44,7 +44,10 @@ const NOW_S = Math.floor(NOW.getTime() / 1000);
 async function frozen(page: Page, user: StubUser = OWNER): Promise<Backend> {
   await page.clock.setFixedTime(NOW);
   const api = await signedInPage(page, user);
-  api.on('POST /api/auth/refresh', ok({ accessToken: fakeJwt({ iat: NOW_S, exp: NOW_S + 3600, organizationId: user.organizationId }), expiresIn: 3600 }));
+  // auth_time too: fakeJwt defaults it to the runner's real clock, and the
+  // profile's "Current session started" label is relative to it, so an unpinned
+  // auth_time changes the masked label's width as real days pass.
+  api.on('POST /api/auth/refresh', ok({ accessToken: fakeJwt({ iat: NOW_S, auth_time: NOW_S, exp: NOW_S + 3600, organizationId: user.organizationId }), expiresIn: 3600 }));
   return api;
 }
 
