@@ -168,15 +168,19 @@ export default function SourceTypeEditor({
               disabled={disabled}
             />
           </FormField>
-          <FormField label="Token (PAT)">
+          {/* A reference only, never the token: it would sit in the pipeline record and its template (the service refuses one). */}
+          <FormField
+            label="Token secret"
+            error={errors['synth.github.token']}
+            hint="Optional. A Secrets Manager reference to the token (secretsmanager:<secret-name> or its ARN), never the token itself. Leave empty to use the stored GitHub token."
+          >
             <Input
               type="text"
               autoComplete="off"
               value={github.token}
               onChange={(e) => onGithubChange('token', e.target.value)}
-              placeholder="ghp_..."
+              placeholder="secretsmanager:github-token"
               disabled={disabled}
-              style={{ WebkitTextSecurity: 'disc' } as React.CSSProperties}
             />
           </FormField>
           <TriggerFields source={github} onChange={onGithubChange} disabled={disabled} />

@@ -3,6 +3,12 @@ const nextConfig = {
   output: 'standalone',
   reactStrictMode: true,
 
+  // Off, with experimental.agentUpgrade below: `next dev` otherwise writes (and
+  // re-adds) a generic, Next-owned frontend/AGENTS.md that nothing in this repo
+  // reads; with both off, dev removes its blocks instead of leaving an
+  // untracked file behind.
+  agentRules: false,
+
   // Do NOT ship browser source maps to clients (the default, made explicit):
   // they'd expose original source. If client-side error monitoring needs
   // symbolication, upload maps to the collector out-of-band rather than serving
@@ -12,6 +18,8 @@ const nextConfig = {
   // Bundle optimization
   experimental: {
     optimizePackageImports: ['lucide-react'],
+    // See agentRules above. Upgrades are tracked through Renovate, not AGENTS.md.
+    agentUpgrade: false,
   },
 
   // Image optimization
