@@ -20,6 +20,12 @@ import { act, within, fireEvent, render, screen, waitFor } from '@testing-librar
 import { SOURCE_OPTIONS_UNAVAILABLE_REASONS } from '@pipeline-builder/api-core/pipeline-runners';
 
 const api = { getSourceOptions: jest.fn<AnyFn>(), getPipelineSourceOptions: jest.fn<AnyFn>() };
+// Who is looking: only someone with org_settings:write is linked to Account connectors.
+let mockAuth: { user: Record<string, unknown> } | undefined;
+jest.mock('@/hooks/useAuth', () => ({
+  ...jest.requireActual<Record<string, unknown>>('@/hooks/useAuth'),
+  useOptionalAuth: () => mockAuth,
+}));
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: new Proxy({}, { get: (_t, k: string) => (...a: unknown[]) => (api as Record<string, AnyFn>)[k]?.(...a) }),
@@ -57,6 +63,7 @@ const valueOf = () => JSON.parse(screen.getByTestId('value').textContent!) as So
 
 beforeEach(() => {
   api.getSourceOptions.mockReset();
+  mockAuth = undefined;
   api.getPipelineSourceOptions.mockReset();
 });
 
@@ -190,6 +197,61 @@ describe('SourceConnectionPicker', () => {
     render(<Harness />);
     expect(await screen.findByTestId('source-options-unavailable')).toHaveTextContent(SOURCE_OPTIONS_UNAVAILABLE_COPY[reason].slice(0, 30));
     expect(screen.getByLabelText(/Source connection/)).toHaveAttribute('type', 'text');
+  });
+
+  it('no account connector on github.com: says the stored token needs one, and where to set it up', async () => {
+    mockAuth = { user: { id: 'u1', role: 'admin', permissions: ['org_settings:write'] } };
+    api.getSourceOptions.mockResolvedValue({ success: true, data: { available: false, reason: 'no_runner' } });
+    render(<Harness />);
+    const note = await screen.findByTestId('github-token-needs-connector');
+    expect(note).toHaveTextContent(/stored GitHub token/);
+    expect(note).toHaveTextContent(/never typed here/);
+    expect(screen.getByRole('link', { name: 'Account connectors' })).toHaveAttribute('href', '/dashboard/runners');
+  });
+
+  it('without org_settings:write: asks for an org admin instead of linking to a page it cannot open', async () => {
+    mockAuth = { user: { id: 'u1', role: 'member', permissions: ['pipelines:write'] } };
+    api.getSourceOptions.mockResolvedValue({ success: true, data: { available: false, reason: 'no_runner' } });
+    render(<Harness />);
+    expect(await screen.findByTestId('github-token-needs-connector')).toHaveTextContent('Ask an org admin to set one up.');
+    expect(screen.queryByRole('link', { name: 'Account connectors' })).not.toBeInTheDocument();
+  });
+
+  it('listing unavailable for another reason: the token is offered once connections can be listed', async () => {
+    api.getSourceOptions.mockResolvedValue({ success: true, data: { available: false, reason: 'runner_unreachable' } });
+    render(<Harness />);
+    expect(await screen.findByTestId('github-token-needs-connector')).toHaveTextContent(/once your connections can be listed/);
+    expect(screen.queryByRole('link', { name: 'Account connectors' })).not.toBeInTheDocument();
+  });
+
+  it('no token line for a repository off github.com', async () => {
+    api.getSourceOptions.mockResolvedValue({ success: true, data: { available: false, reason: 'no_runner' } });
+    render(<Harness gitUrl="https://gitlab.com/acme/web" />);
+    await screen.findByTestId('source-options-unavailable');
+    expect(screen.queryByTestId('github-token-needs-connector')).not.toBeInTheDocument();
+  });
+
+  it('a public repository is told it needs a connection or token too, listed or not', async () => {
+    api.getSourceOptions.mockResolvedValue({ success: true, data: { available: false, reason: 'no_runner' } });
+    const { unmount } = render(<Harness repoVisibility="public" />);
+    expect(await screen.findByTestId('public-repo-note')).toHaveTextContent(/sign in to GitHub even to read a public repository/);
+    unmount();
+    api.getSourceOptions.mockResolvedValue(available({ connections: [conn('a')] }));
+    render(<Harness repoVisibility="public" />);
+    expect(await screen.findByTestId('public-repo-note')).toBeInTheDocument();
+  });
+
+  it('visibility unknown (prompt, wizard): one general line', async () => {
+    api.getSourceOptions.mockResolvedValue(available({ connections: [conn('a')] }));
+    render(<Harness />);
+    expect(await screen.findByTestId('public-repo-note')).toHaveTextContent(/needed even for a public repository/);
+  });
+
+  it('no public-repository line for a private one', async () => {
+    api.getSourceOptions.mockResolvedValue(available({ connections: [conn('a')] }));
+    render(<Harness repoVisibility="private" />);
+    await screen.findByRole('combobox', { name: /Source connection/ });
+    expect(screen.queryByTestId('public-repo-note')).not.toBeInTheDocument();
   });
 
   it('a failed read says so, with Retry, and keeps the paste field', async () => {

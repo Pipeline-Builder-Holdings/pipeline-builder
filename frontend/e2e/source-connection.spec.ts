@@ -102,6 +102,6 @@ test('the edit page reads the stored pipeline\'s options; the stored GitHub toke
   await source.selectOption({ label: 'Stored GitHub token (organization default)' });
   await expect(dialog.getByLabel('Source type')).toHaveValue('github');
   await expect(dialog.getByLabel('Repository *')).toHaveValue('acme/web');
-  await expect(dialog.getByLabel('Token (PAT)')).toHaveValue('');
+  await expect(dialog.getByLabel('Token secret')).toHaveValue('');
   expect(api.pageErrors).toEqual([]);
 });

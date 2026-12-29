@@ -123,8 +123,31 @@ const REQUIRED_OPTION: Readonly<Record<Exclude<PipelineSourceType, 'codestar'>, 
 
 /** Said when a connection ARN is missing or malformed. */
 export const CONNECTION_ARN_MESSAGE =
-  'Choose a source connection: a codestar source needs connectionArn, the ARN of an AWS CodeConnections connection '
-  + '(arn:aws:codeconnections:<region>:<account>:connection/<id>).';
+  'Paste the ARN of an AWS CodeConnections connection (arn:aws:codeconnections:<region>:<account>:connection/<id>), '
+  + 'or set up an account connector to choose one from a list.';
+
+/** Said when a GitHub source's token is a raw value instead of a secret reference. */
+export const GITHUB_TOKEN_SECRET_MESSAGE =
+  'A GitHub token is never stored in the pipeline: give a Secrets Manager reference to it '
+  + '(arn:aws:secretsmanager:... or secretsmanager:<secret-name>), or leave it empty to use the stored GitHub token.';
+
+const SECRETS_MANAGER_ARN = /^arn:aws[a-z-]*:secretsmanager:/i;
+const SECRETS_MANAGER_REF = /^secretsmanager:\S+$/i;
+
+/**
+ * Why a GitHub source's `token` cannot be saved, or null. Only a reference is
+ * stored — a Secrets Manager ARN, a `secretsmanager:<name>` string, or a
+ * `{{ … }}` placeholder that resolves to one at synth — never the token
+ * itself, which would sit in the pipeline record and its synthesized template.
+ * Empty means the deploy reads the stored GitHub token.
+ */
+export function githubTokenProblem(token: unknown): string | null {
+  if (token === undefined || token === null) return null;
+  if (typeof token !== 'string') return GITHUB_TOKEN_SECRET_MESSAGE;
+  const t = token.trim();
+  if (!t || t.includes('{{') || SECRETS_MANAGER_ARN.test(t) || SECRETS_MANAGER_REF.test(t)) return null;
+  return GITHUB_TOKEN_SECRET_MESSAGE;
+}
 
 /** Whether `value` is a usable CodeConnections connection ARN. */
 export function isConnectionArn(value: unknown): value is string {
@@ -138,8 +161,9 @@ function nonEmpty(value: unknown): value is string {
 /**
  * Why `source` (a pipeline's `synth.source`) cannot deploy, or null. Checks the
  * shape the synth reads: a known type, its options object, the option it needs
- * (codestar: `repo` as owner/repo and a {@link CONNECTION_ARN_PATTERN} ARN), and
- * a known trigger when one is given.
+ * (codestar: `repo` as owner/repo and a {@link CONNECTION_ARN_PATTERN} ARN;
+ * github: a token, when given, only as a secret reference — {@link githubTokenProblem}),
+ * and a known trigger when one is given.
  */
 export function pipelineSourceProblem(source: unknown): PipelineSourceProblem | null {
   if (source === undefined || source === null || typeof source !== 'object' || Array.isArray(source)) {
@@ -170,6 +194,10 @@ export function pipelineSourceProblem(source: unknown): PipelineSourceProblem | 
     const required = REQUIRED_OPTION[type as Exclude<PipelineSourceType, 'codestar'>];
     if (!nonEmpty(opts[required])) {
       return { field: `synth.source.options.${required}`, message: `A ${type} source needs ${required}.` };
+    }
+    if (type === 'github') {
+      const tokenProblem = githubTokenProblem(opts.token);
+      if (tokenProblem) return { field: 'synth.source.options.token', message: tokenProblem };
     }
   }
   if (opts.trigger !== undefined && !(PIPELINE_SOURCE_TRIGGERS as readonly unknown[]).includes(opts.trigger)) {

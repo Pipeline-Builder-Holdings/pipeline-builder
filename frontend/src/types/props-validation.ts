@@ -3,7 +3,7 @@
 
 import { FormBuilderState } from './form-types';
 import { isUnscopedOidcSubject, UNSCOPED_OIDC_SUBJECT_REASON } from '@pipeline-builder/api-core/oidc-subject';
-import { CONNECTION_ARN_MESSAGE, isConnectionArn } from '@pipeline-builder/api-core/pipeline-source';
+import { CONNECTION_ARN_MESSAGE, githubTokenProblem, isConnectionArn } from '@pipeline-builder/api-core/pipeline-source';
 import { descriptionFieldError, keywordsFieldError, pipelineNameFieldError, projectFieldError } from '@/lib/pipeline-naming';
 
 /**
@@ -36,6 +36,11 @@ export function validateFormState(state: FormBuilderState): Record<string, strin
       // A `{{ vars.* }}` placeholder (a template body's parameterized repository,
       // baked at instantiate) has no owner/repo shape to check.
       else if (!state.synth.github.repo.includes('{{') && !state.synth.github.repo.includes('/')) errors['synth.github.repo'] = 'Format: owner/repo';
+      // The service's rule (PIPELINE_SOURCE_INVALID): a secret reference, never the token itself.
+      {
+        const tokenProblem = githubTokenProblem(state.synth.github.token);
+        if (tokenProblem) errors['synth.github.token'] = tokenProblem;
+      }
       break;
     case 'codestar':
       if (!state.synth.codestar.repo.trim()) errors['synth.codestar.repo'] = 'Repository is required';
