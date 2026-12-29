@@ -100,7 +100,7 @@
     "registry": "https://registry.npmjs.org/",
     "provenance": true
   },
-  "version": "6.8.12",
+  "version": "6.8.13",
   "bugs": {
     "url": "https://github.com/pipeline-builder-holdings/pipeline-builder/issues"
   },
