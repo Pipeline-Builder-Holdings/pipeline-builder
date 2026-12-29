@@ -21,9 +21,13 @@ RUN fetch-apt-key https://download.docker.com/linux/ubuntu/gpg /usr/share/keyrin
     && apt-retry-install docker-ce-cli docker-buildx-plugin
 
 # ─── JFrog CLI (jf) ───
-# JFrog public signing keys pinned by fingerprint (the key file carries two).
-RUN fetch-apt-key https://releases.jfrog.io/artifactory/jfrog-gpg-public/jfrog_public_gpg.key /usr/share/keyrings/jfrog-archive-keyring.gpg \
-       6D62857F69759A5128D83593DE70421F135DCA68 A3D085F542F740BBD7E3A2846B219DCCD7639232 \
+# JFrog's signing key for the jfrog-debs repo, pinned by fingerprint. Fetched
+# from Artifactory's per-repo key endpoint: the old jfrog-gpg-public/
+# jfrog_public_gpg.key path answers 401 since 2026-12. The endpoint serves the
+# same primary key (6D62857F…) that signs jfrog-debs' InRelease and Release.gpg;
+# the legacy second key (A3D085F5…) the old file also carried is gone.
+RUN fetch-apt-key https://releases.jfrog.io/artifactory/api/v2/repositories/jfrog-debs/keyPairs/primary/public /usr/share/keyrings/jfrog-archive-keyring.gpg \
+       6D62857F69759A5128D83593DE70421F135DCA68 \
     && echo "deb [signed-by=/usr/share/keyrings/jfrog-archive-keyring.gpg] https://releases.jfrog.io/artifactory/jfrog-debs xenial contrib" \
     > /etc/apt/sources.list.d/jfrog.list \
     && apt-retry-install jfrog-cli-v2-jf

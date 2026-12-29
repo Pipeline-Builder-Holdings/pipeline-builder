@@ -44,7 +44,9 @@ ARG GRADLE_SHA256=4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e
 ARG KOTLIN_VERSION=2.5.0
 ARG KOTLIN_SHA256=eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27
 RUN set -eux; \
-    fetch-verified "https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" "${MAVEN_SHA512}" /tmp/maven.tar.gz; \
+    # Maven Central, not archive.apache.org: the archive times out intermittently
+    # (2026-12) and Central serves the identical tarball (same SHA-512).
+    fetch-verified "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/${MAVEN_VERSION}/apache-maven-${MAVEN_VERSION}-bin.tar.gz" "${MAVEN_SHA512}" /tmp/maven.tar.gz; \
     mkdir -p /opt/maven && tar -xzf /tmp/maven.tar.gz -C /opt/maven --strip-components=1; \
     fetch-verified "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" "${GRADLE_SHA256}" /tmp/gradle.zip; \
     unzip -q /tmp/gradle.zip -d /opt && mv "/opt/gradle-${GRADLE_VERSION}" /opt/gradle; \
