@@ -54,7 +54,12 @@ interface CreatePipelineModalProps {
    * refused): an AI draft is reported accepted right then, while its tab is
    * still mounted — the form gives way to the next step in the same render.
    */
-  onSubmit: (props: BuilderProps, visibility: Visibility, description?: string, keywords?: string[]) => Promise<boolean>;
+  onSubmit: (props: BuilderProps, visibility: Visibility, description?: string, keywords?: string[], creationSource?: 'manual' | 'ai') => Promise<boolean>;
+  /**
+   * A starting point for the wizard (Duplicate on a pipeline): its props,
+   * description and keywords, opened on the Wizard tab with them filled in.
+   */
+  initialDraft?: { props: BuilderProps; description?: string; keywords?: string };
   /** Whether a create request is in flight. */
   createLoading: boolean;
   /** Error message from the last create attempt, if any. */
@@ -119,7 +124,7 @@ interface AuthoringTab {
  */
 export default function CreatePipelineModal({
   isOpen, onClose, onSubmit,
-  createLoading, createError, createErrorDetail, createSuccess, canPublish, initialGitUrl, createdPipelineId, initialTab = 'ai', onDeployed, templates,
+  createLoading, createError, createErrorDetail, createSuccess, canPublish, initialGitUrl, createdPipelineId, initialTab = 'ai', onDeployed, templates, initialDraft,
 }: CreatePipelineModalProps) {
   const [activeTab, setActiveTabState] = useState<CreatePipelineTab>(initialTab);
   // Tabs mount on their first visit and then stay mounted (hidden), so a
@@ -346,7 +351,9 @@ export default function CreatePipelineModal({
     const { desc, kw } = tabDescriptionKeywords();
     const keywordsArray = kw.split(',').map(k => k.trim()).filter(k => k);
     const tab = authoringTabs[activeTab];
-    const created = await onSubmit(props, visibility, desc || undefined, keywordsArray.length > 0 ? keywordsArray : undefined);
+    // The adoption report's creation source: a generated draft is `ai`.
+    const creationSource = activeTab === 'ai' || activeTab === 'prompt' ? 'ai' : 'manual';
+    const created = await onSubmit(props, visibility, desc || undefined, keywordsArray.length > 0 ? keywordsArray : undefined, creationSource);
     // A create from an AI tab ACCEPTED that tab's draft (the AI usage report's
     // acceptance rate) — reported now: the opener's next render replaces the
     // form (and the tab) with the next step, whose unmount would discard it.
@@ -598,6 +605,9 @@ export default function CreatePipelineModal({
       {visited.has('form') && <div hidden={activeTab !== 'form'}>
         <FormBuilderTab
           ref={formRef}
+          initialProps={initialDraft?.props}
+          initialDescription={initialDraft?.description}
+          initialKeywords={initialDraft?.keywords}
           onDirtyChange={tabReports.form.dirty}
           onDraftChange={tabReports.form.draft}
           onCheckDraft={tabReports.form.checkDraft}

@@ -6,7 +6,8 @@ import { visibilityColor, visibilityRung } from '@/components/ui/visibility-rung
 import { useState, useEffect, useCallback, useId, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
-import { LayoutTemplate, RefreshCw, Sparkles, Upload, Trash2, Pencil, Copy } from 'lucide-react';
+import Link from 'next/link';
+import { LayoutTemplate, RefreshCw, Sparkles, Upload, Trash2, Pencil, Copy, X } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { useFetch } from '@/hooks/useFetch';
 import { useUrlTab } from '@/hooks/useUrlTab';
@@ -122,12 +123,20 @@ export default function TemplatesPage() {
   const onCatalog = scopeTab === 'catalog';
 
   // Search (debounced, server-side `name`) and category, within the active tab.
-  const [search, setSearch] = useState('');
+  // `?name=` (a pipeline's "made from template" link) starts the search on it.
+  const [search, setSearch] = useState(() => (typeof router.query.name === 'string' ? router.query.name : ''));
   const debouncedSearch = useDebounce(search.trim(), 300);
   const [category, setCategory] = useState('');
   // Categories offered: every one seen in this tab so far (the server has no
   // category list), so filtering never removes the option in use.
   const seenCategories = useRef<Record<ScopeTab, Set<string>>>({ mine: new Set(), catalog: new Set() });
+  // From a plugin's "In N templates" link: only templates that reference it.
+  // In the URL (that link is the way in), kept across both tabs, cleared by its chip.
+  const pluginFilter = typeof router.query.plugin === 'string' && router.query.plugin ? router.query.plugin : '';
+  const clearPluginFilter = () => {
+    const { plugin: _plugin, ...query } = router.query;
+    void router.replace({ pathname: router.pathname, query }, undefined, { shallow: true });
+  };
 
   // Mirrors the backend gate on PUT/DELETE /pipeline-templates/:id: both routes
   // need templates:write and scope to the caller's org (another org's template —
@@ -152,17 +161,20 @@ export default function TemplatesPage() {
       scope: SCOPE_OF[scopeTab],
       ...(debouncedSearch ? { name: debouncedSearch } : {}),
       ...(category ? { category } : {}),
+      ...(pluginFilter ? { plugin: pluginFilter } : {}),
     });
     if (!res.success || !res.data) throw new Error('Failed to load templates');
-    return { ...res.data, tab: scopeTab, filtered: !!debouncedSearch || !!category };
-  }, [isReady, page.offset, page.limit, scopeTab, debouncedSearch, category], { keepPreviousData: true });
+    // `filtered` is the search box and category; the plugin filter came with
+    // the link, so an org with none of its own that use it lands on the Catalog.
+    return { ...res.data, tab: scopeTab, filtered: !!debouncedSearch || !!category, byPlugin: !!pluginFilter };
+  }, [isReady, page.offset, page.limit, scopeTab, debouncedSearch, category, pluginFilter], { keepPreviousData: true });
   const templates: PipelineTemplate[] = data?.templates ?? [];
   const total = data?.pagination?.total ?? templates.length;
   if (data) for (const t of data.templates) if (t.category) seenCategories.current[data.tab].add(t.category);
   const categoryOptions = [...new Set([...seenCategories.current[scopeTab], ...(category ? [category] : [])])].sort();
 
   // A new tab or filter starts on page 1.
-  useEffect(() => { setPage((p) => (p.offset === 0 ? p : { ...p, offset: 0 })); }, [scopeTab, debouncedSearch, category]);
+  useEffect(() => { setPage((p) => (p.offset === 0 ? p : { ...p, offset: 0 })); }, [scopeTab, debouncedSearch, category, pluginFilter]);
   // The category filter belongs to one tab.
   useEffect(() => { setCategory(''); }, [scopeTab]);
 
@@ -176,6 +188,19 @@ export default function TemplatesPage() {
     if (!router.query.tab && !ownsCatalog && data.pagination?.total === 0 && deletedView === 'active') setScopeTab('catalog');
   }, [data, router.isReady, router.query.tab, ownsCatalog, deletedView, setScopeTab]);
   const error = fetchError ? formatError(fetchError, 'Failed to load templates') : null;
+
+  // Catalog cards: the plugins each template needs that this org can't resolve
+  // yet, checked once per page. Best-effort: on failure the cards say nothing
+  // (Use template still warns before anything is created).
+  const catalogIds = onCatalog ? templates.map((t) => t.id).join(',') : '';
+  const { data: pluginChecks } = useFetch(async () => {
+    if (!catalogIds) return {};
+    try {
+      return (await api.checkPipelineTemplatePlugins(catalogIds.split(','))).data?.checks ?? {};
+    } catch {
+      return {};
+    }
+  }, [catalogIds]);
   // A delete that emptied the last page steps back one page instead of
   // stranding the viewer on an empty one.
   useEffect(() => {
@@ -238,6 +263,8 @@ export default function TemplatesPage() {
         keywords: inst.data.keywords,
         visibility: pipelineVisibility,
         props: inst.data.props,
+        // Recorded on the pipeline, so it can say when this template changes.
+        templateId: template.id,
       });
       if (!created.success || !created.data) {
         // Surface the real reason (compliance / quota / validation), not a generic message.
@@ -394,6 +421,14 @@ export default function TemplatesPage() {
               {categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
             </FilterSelect>
           )}
+          {pluginFilter && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-default bg-surface-muted/50 px-2.5 py-1 text-xs text-fg" data-testid="plugin-filter">
+              Uses plugin <code className="font-mono">{pluginFilter}</code>
+              <button type="button" onClick={clearPluginFilter} aria-label={`Stop filtering by plugin ${pluginFilter}`} className="ml-0.5 text-fg-muted hover:text-fg">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </span>
+          )}
         </div>
         <ResourceList<PipelineTemplate>
           loading={loading}
@@ -404,11 +439,13 @@ export default function TemplatesPage() {
           onPageChange={(offset) => setPage((p) => ({ ...p, offset }))}
           onPageSizeChange={(limit) => setPage({ offset: 0, limit })}
           errorTitle="Failed to load templates"
-          emptyState={data?.filtered ? {
+          emptyState={data?.filtered || data?.byPlugin ? {
             icon: LayoutTemplate,
             title: 'No matching templates',
-            description: 'No template in this tab matches your search or category.',
-            action: <Button variant="secondary" onClick={() => { setSearch(''); setCategory(''); }}>Clear filters</Button>,
+            description: data?.byPlugin && !data.filtered
+              ? `No template in this tab uses ${pluginFilter}.`
+              : 'No template in this tab matches your filters.',
+            action: <Button variant="secondary" onClick={() => { setSearch(''); setCategory(''); if (pluginFilter) clearPluginFilter(); }}>Clear filters</Button>,
           } : onCatalog ? {
             icon: LayoutTemplate,
             title: 'No shared templates yet',
@@ -499,7 +536,25 @@ export default function TemplatesPage() {
                   </span>
                 </div>
                 {t.description && <p className="mt-1 text-sm text-fg-muted line-clamp-3">{t.description}</p>}
-                <div className="mt-2 text-xs text-fg-subtle">{(t.inputs?.length ?? 0)} input{(t.inputs?.length ?? 0) === 1 ? '' : 's'}</div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-subtle">
+                  <span>{(t.inputs?.length ?? 0)} input{(t.inputs?.length ?? 0) === 1 ? '' : 's'}</span>
+                  {(t.usageCount ?? 0) > 0 && (
+                    <span title={onCatalog ? 'Pipelines in your organization made from this template' : 'Live pipelines made from this template'}>
+                      · used by {t.usageCount}{onCatalog ? ' of your' : ''} pipeline{t.usageCount === 1 ? '' : 's'}
+                    </span>
+                  )}
+                </div>
+                {onCatalog && (pluginChecks?.[t.id]?.missing.length ?? 0) > 0 && (
+                  <p className="mt-1.5 text-xs text-warning-strong" data-testid="missing-plugins" title={pluginChecks![t.id]!.missing.join(', ')}>
+                    Needs {pluginChecks![t.id]!.missing.length} plugin{pluginChecks![t.id]!.missing.length === 1 ? '' : 's'} your organization doesn&apos;t have yet:{' '}
+                    {pluginChecks![t.id]!.missing.map((name, i) => (
+                      <span key={name}>
+                        {i > 0 && ', '}
+                        <Link href={`/dashboard/plugins?tab=catalog&q=${encodeURIComponent(name)}`} className="font-mono underline hover:text-fg">{name}</Link>
+                      </span>
+                    ))}
+                  </p>
+                )}
                 <div className="mt-auto pt-3">
                   <Button onClick={() => openInstantiate(t)} disabledReason={canCreatePipeline ? undefined : 'Requires pipelines:write'} className="w-full">
                     <Sparkles className="w-4 h-4 mr-1.5" /> Use template
@@ -615,7 +670,13 @@ export default function TemplatesPage() {
           loading={del.loading}
           onConfirm={() => void del.confirm()}
           onCancel={() => (del.loading ? undefined : del.close())}
-        />
+        >
+          {(del.target.usageCount ?? 0) > 0 && (
+            <p className="text-sm text-warning-strong" data-testid="delete-template-usage">
+              {del.target.usageCount} pipeline{del.target.usageCount === 1 ? ' was' : 's were'} made from this template. They keep working, but will no longer be told when it changes.
+            </p>
+          )}
+        </DeleteConfirmModal>
       )}
     </DashboardLayout>
   );

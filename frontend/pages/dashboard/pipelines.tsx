@@ -39,6 +39,7 @@ import { buildListSummary } from '@/lib/list-summary';
 import { pipelineSaveToasts } from '@/lib/pipeline-security';
 import type { BuilderProps, Visibility } from '@/types';
 import { createTabOf } from '@/lib/pipeline-create-link';
+import { duplicateProps } from '@/lib/pipeline-duplicate';
 import type { CreatePipelineTab } from '@/components/pipeline/CreatePipelineModal';
 
 // Modals and the recently-deleted panel load on first use — none of them is
@@ -58,7 +59,7 @@ const DELETED_VIEWS = ['active', 'deleted'] as const;
 
 /** Pipeline management page. Lists, creates, edits, and deletes CI/CD pipelines with filtering and sorting. */
 export default function PipelinesPage() {
-  const { accessDenied, user, isReady, isAuthenticated, isSuperAdmin, can } = useAuthGuard();
+  const { accessDenied, user, organizations, isReady, isAuthenticated, isSuperAdmin, can } = useAuthGuard();
   const toast = useToast();
   const canViewPublic = isSuperAdmin;
   // Fine-grained RBAC: write controls (create/edit/delete/bulk/select) unlock
@@ -130,8 +131,8 @@ export default function PipelinesPage() {
     (err) => list.setError(formatError(err, 'Failed to delete pipeline')),
   );
 
-  // Backend already returns the right scope (own org + system-public catalog)
-  // for non-admins. No client-side filter — see resource-helpers.mapCommonParams.
+  // Backend already returns the right scope (own org + a team's parent-org
+  // public pipelines) for non-admins. No client-side filter — see resource-helpers.mapCommonParams.
   const filteredPipelines = list.data;
 
   // Always-on result feedback + current-page exception surfacing. The list is
@@ -167,7 +168,7 @@ export default function PipelinesPage() {
   // The post-create auto-close: tracked so it can't fire after unmount, or shut
   // a create modal reopened (and half-filled) after closing this one by hand.
   const createClose = useAutoCloseTimer();
-  const closeCreateModal = () => { createClose.cancel(); setShowCreateModal(false); setCreateSuccess(null); setCreatedPipelineId(null); };
+  const closeCreateModal = () => { createClose.cancel(); setShowCreateModal(false); setCreateSuccess(null); setCreatedPipelineId(null); setCreateDraft(undefined); };
   const [editPipeline, setEditPipeline] = useState<PipelineSummary | null>(null);
   const [showBulkCreate, setShowBulkCreate] = useState(false);
 
@@ -176,10 +177,33 @@ export default function PipelinesPage() {
   // Every entry point opens through here, so none shows a previous attempt's error.
   const openCreate = (tab?: CreatePipelineTab) => {
     setCreateTab(tab);
+    if (tab !== 'form') setCreateDraft(undefined);
     setShowCreateModal(true); createForm.reset(); setCreateSuccess(null); setCreatedPipelineId(null);
   };
   // Open the create modal when arrived via `?create=…` (the sidebar shortcut, Ask's repository-read note).
   useOpenOnCreateQuery((value) => { if (canWrite) openCreate(createTabOf(value)); }, isReady && !!user);
+  // Duplicate (a pipeline's detail page): `?duplicate=<id>` opens the wizard on
+  // a copy of that pipeline, with the project, name and source cleared — a new
+  // pipeline is a new slot, and almost always a different repository.
+  const [createDraft, setCreateDraft] = useState<{ props: BuilderProps; description?: string; keywords?: string } | undefined>(undefined);
+  useOpenOnCreateQuery((sourceId) => {
+    if (!canWrite || !sourceId) return;
+    void (async () => {
+      try {
+        const res = await api.getPipelineById(sourceId);
+        const source = res.data?.pipeline;
+        if (!source) throw new Error('Pipeline not found');
+        setCreateDraft({
+          props: duplicateProps(source.props),
+          description: source.description ?? undefined,
+          keywords: (source.keywords ?? []).join(', '),
+        });
+        openCreate('form');
+      } catch (err) {
+        toast.error(formatError(err, 'Could not load the pipeline to duplicate'));
+      }
+    })();
+  }, isReady && !!user, 'duplicate');
   const noPipelinesEmptyState = {
     icon: GitBranch,
     title: 'No pipelines yet',
@@ -199,7 +223,7 @@ export default function PipelinesPage() {
    * review's Check then says "already exists — Open it / Use a different
    * project name". Nothing here overwrites an existing pipeline.
    */
-  const handleCreatePipeline = async (props: BuilderProps, visibility: Visibility, description?: string, keywords?: string[]): Promise<boolean> => {
+  const handleCreatePipeline = async (props: BuilderProps, visibility: Visibility, description?: string, keywords?: string[], creationSource?: 'manual' | 'ai'): Promise<boolean> => {
     setCreateSuccess(null);
     let created = false;
     setCreateErrorDetail(null);
@@ -213,6 +237,7 @@ export default function PipelinesPage() {
         keywords,
         props,
         visibility,
+        ...(creationSource ? { creationSource } : {}),
       }).catch((err: unknown) => { setCreateErrorDetail(err); throw err; }),
       {
         onSuccess: (result) => {
@@ -314,6 +339,7 @@ export default function PipelinesPage() {
     canWriteRow,
     onEdit: setEditPipeline,
     onDelete: openDelete,
+    parentOrgId: (organizations ?? []).find((o) => o.id === user?.organizationId)?.parentOrgId,
   });
 
   // ── Render ──
@@ -462,6 +488,7 @@ export default function PipelinesPage() {
         createSuccess={createSuccess}
         createdPipelineId={createdPipelineId}
         initialTab={createTab}
+        initialDraft={createDraft}
         canPublish={can('pipelines:publish')}
         templates={{ canWrite: can('templates:write'), canPublish: can('templates:publish') }}
       />

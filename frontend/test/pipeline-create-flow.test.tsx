@@ -92,7 +92,7 @@ describe('CreatePipelineModal — Upload path', () => {
     openUpload();
     paste(PROPS);
     fireEvent.click(screen.getByRole('button', { name: 'Create only' }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(PROPS, 'org', undefined, undefined));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(PROPS, 'org', undefined, undefined, 'manual'));
   });
 
   it('unwraps a full pipeline export and lifts its description and keywords', async () => {
@@ -100,7 +100,7 @@ describe('CreatePipelineModal — Upload path', () => {
     openUpload();
     paste({ project: 'ignored', props: PROPS, description: 'Web app', keywords: ['web', 'prod'], pipelineName: 'x' });
     fireEvent.click(screen.getByRole('button', { name: 'Create only' }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(PROPS, 'org', 'Web app', ['web', 'prod']));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(PROPS, 'org', 'Web app', ['web', 'prod'], 'manual'));
   });
 
   it('refuses invalid JSON and props missing required fields, without submitting', async () => {
@@ -123,7 +123,7 @@ describe('CreatePipelineModal — Upload path', () => {
     // The identity is read before Create: wait for the hint that shows it.
     expect(await screen.findByText(/named after "acme"/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Create only' }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(PROPS, 'org', undefined, undefined));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(PROPS, 'org', undefined, undefined, 'manual'));
   });
 
   it('refuses another organization and an invalid project, naming why', async () => {

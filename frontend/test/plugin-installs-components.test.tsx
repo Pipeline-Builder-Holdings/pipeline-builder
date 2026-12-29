@@ -413,6 +413,15 @@ describe('CatalogTab and InstallsTab', () => {
     expect(screen.queryByText(/Reference: stale/)).not.toBeInTheDocument();
   });
 
+  it('links a listing to the templates that use it (the org\'s and the catalog\'s)', async () => {
+    api.getPluginCatalog.mockReturnValue(ok({ listings: [officialEntry('trivy'), catalogEntry()] }));
+    render(<CatalogTab canInstall usage={{}} templateUsage={{ trivy: 3 }} />);
+    const link = await screen.findByRole('link', { name: 'in 3 templates' });
+    expect(link).toHaveAttribute('href', '/dashboard/templates?plugin=trivy');
+    // A listing no template uses says nothing about templates.
+    expect(screen.getAllByTestId('catalog-card')[1]).not.toHaveTextContent(/template/);
+  });
+
   it('lists catalog entries with tier, reference and usage, and filters by category', async () => {
     api.getPluginCatalog.mockReturnValue(ok({ listings: [officialEntry('trivy'), catalogEntry()] }));
     render(<CatalogTab canInstall usage={{ trivy: 2, 'acme/terraform-plan': 1 }} initialQuery="t" />);

@@ -392,6 +392,10 @@ const BuilderPropsSchema = z.object({
   }
 });
 
+/** The creation sources a client may declare (the service sets `template` and `bulk`). */
+export const PIPELINE_CLIENT_CREATION_SOURCES = ['manual', 'ai', 'cdk'] as const;
+export type PipelineClientCreationSource = (typeof PIPELINE_CLIENT_CREATION_SOURCES)[number];
+
 /**
  * Pipeline creation schema
  */
@@ -432,6 +436,20 @@ export const PipelineCreateSchema = z.object({
    * when the value changes. Never part of `props`: it does not reach synth.
    */
   remediationUpgrades: z.enum(PIPELINE_REMEDIATION_ELECTIONS).optional(),
+  /**
+   * The template the props were rendered from (`POST /pipeline-templates/:id/instantiate`).
+   * The service looks it up as the caller may read it (404 NOT_FOUND
+   * otherwise) and records its id, name, version and body on the pipeline;
+   * nothing about it is taken from the client but the id. Sets
+   * `creation_source` to `template`.
+   */
+  templateId: z.string().uuid().optional(),
+  /**
+   * How the client authored the props, for the adoption report:
+   * `manual` (the default), `ai` (generated) or `cdk` (a definition file sent
+   * by the CLI). `template` and `bulk` are set by the service, never sent.
+   */
+  creationSource: z.enum(PIPELINE_CLIENT_CREATION_SOURCES).optional(),
   props: BuilderPropsSchema,
 });
 

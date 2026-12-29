@@ -144,6 +144,8 @@ function buildCreatePayload(options: CreatePipelineOptions, definition: Record<s
     ...(fileOrganization ? { organization: fileOrganization } : {}),
     ...(pipelineName ? { pipelineName } : {}),
     props,
+    // The adoption report counts a pipeline sent from a definition file as `cdk`.
+    creationSource: 'cdk',
   };
   if (options.visibility) payload.visibility = options.visibility;
   if (options.active !== undefined) payload.isActive = options.active;

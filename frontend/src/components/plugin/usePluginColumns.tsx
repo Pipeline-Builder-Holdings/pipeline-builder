@@ -51,6 +51,8 @@ interface PluginColumnOptions {
   /** Reference → number of the org's pipelines using it (`name` for the
    *  unqualified references own plugins answer to; see `pluginUsageKey`). */
   usage: Record<string, number>;
+  /** The same for the templates the caller can see (their org's and the catalog's). */
+  templateUsage?: Record<string, number>;
   /** Plugin id → what its name overrides (`GET /plugins/shadowing`): a catalog
    *  listing, or the parent org's plugin of the same name. */
   shadowed?: ReadonlyMap<string, { kind?: 'listing' | 'parent-org'; publisherHandle: string; name: string }>;
@@ -75,7 +77,7 @@ const LIFECYCLE_ACTION_UI: Record<PluginLifecycleAction, { label: string; Icon: 
 
 /** Columns of the plugins catalog table. */
 export function usePluginColumns({
-  selectable, selectedIds, onToggleSelect, favorites, onToggleFavorite, usage, shadowed,
+  selectable, selectedIds, onToggleSelect, favorites, onToggleFavorite, usage, templateUsage, shadowed,
   canWriteRow, showRegistryLink, onView, onEdit, onDelete, onLifecycle,
 }: PluginColumnOptions): Column<PluginSummary>[] {
   return useMemo(() => [
@@ -122,6 +124,7 @@ export function usePluginColumns({
       sortValue: (p) => p.name,
       render: (p) => {
         const used = usage[pluginUsageKey({ name: p.name })] ?? 0;
+        const inTemplates = templateUsage?.[pluginUsageKey({ name: p.name })] ?? 0;
         const shadows = shadowed?.get(p.id);
         return (
           <div className="min-w-0">
@@ -157,6 +160,15 @@ export function usePluginColumns({
                 <span title={`Referenced by ${used} pipeline${used === 1 ? '' : 's'} in your org`} className="inline-block">
                   <Badge color="blue">Used by {used}</Badge>
                 </span>
+              )}
+              {inTemplates > 0 && (
+                <Link
+                  href={`/dashboard/templates?plugin=${encodeURIComponent(p.name)}`}
+                  title={`Referenced by ${inTemplates} template${inTemplates === 1 ? '' : 's'} you can see`}
+                  className="inline-block"
+                >
+                  <Badge color="gray">In {inTemplates} template{inTemplates === 1 ? '' : 's'}</Badge>
+                </Link>
               )}
             </div>
             {p.description && <div className="text-xs text-fg-muted truncate max-w-md mt-0.5">{p.description}</div>}
@@ -297,5 +309,5 @@ export function usePluginColumns({
         );
       },
     },
-  ], [selectable, selectedIds, onToggleSelect, favorites, onToggleFavorite, usage, shadowed, canWriteRow, showRegistryLink, onView, onEdit, onDelete, onLifecycle]);
+  ], [selectable, selectedIds, onToggleSelect, favorites, onToggleFavorite, usage, templateUsage, shadowed, canWriteRow, showRegistryLink, onView, onEdit, onDelete, onLifecycle]);
 }

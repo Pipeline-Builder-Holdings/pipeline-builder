@@ -98,13 +98,22 @@ Dashboard → Build → *Templates* → *Use template*:
 1. Pick a template and fill its declared inputs — typed `string` / `number` / `boolean`, with optional defaults and fixed choice `options`.
 2. The server renders the template into a concrete pipeline `props`. The supplied inputs are baked into `props.vars`; `{{ vars.* }}` in the `synth.source` repository fields is filled in (so the pipeline builds the supplied repository; a missing value is a 400), and the other placeholders are left as written, resolving at synth; plugin specs read the values at synth as `{{ pipeline.vars.* }}` (see [Template Syntax](templates.md#golden-pipeline-templates) for which fields resolve). Plugin references the org can't resolve, or that resolve to a vulnerable or unscanned version, come back as `pluginWarnings` — nothing is refused at this step.
 3. The resolved props are submitted to the **normal pipeline-create path**, so compliance validation and quota still apply — a template can't bypass governance.
+4. The new pipeline remembers where it came from: the template's id, name and version, and the body it was made from. Its creation source is `template`.
+
+### Versions and lineage
+
+- **Version.** Every template starts at version 1. An update that changes the body (`props` or `inputs`) adds one; an edit to the name, description, keywords or other metadata leaves it.
+- **Usage.** Each template card says how many of your org's pipelines were made from it ("used by N pipelines"). Deleting a template that pipelines use says so first; the pipelines keep working, since a pipeline holds its own copy of the props.
+- **"Template updated" notice.** A pipeline's detail page says when its template has moved past the version it was made from. **View changes** shows the body as it was and as it is now. **Mark as reviewed** (pipeline write access) records the current version and body on the pipeline, so the notice clears until the next change. It does not change the pipeline's props: apply the changes you want with **Edit**. A pipeline whose template was deleted, or that you can no longer read, says that instead.
+- **Plugins.** `?plugin=<name>` lists the templates that use a plugin in a stage step or as the synth plugin; the Plugins page and the plugin catalog link each plugin's "in N templates" count there. A catalog template that uses a plugin your org can't resolve says which ones, with a link to install them. Yanking or deprecating a listing says how many templates use the plugin.
 
 ### API
 
 | Method | Path | Notes |
 |--------|------|-------|
-| `GET` | `/pipeline-templates` | List the catalog you can see — your org's shared templates, your own private drafts, and the system-org catalog. Paginated/filterable (incl. `visibility`). |
-| `GET` | `/pipeline-templates/{id}` | Fetch a template. |
+| `GET` | `/pipeline-templates` | List the catalog you can see — your org's shared templates, your own private drafts, and the system-org catalog. Paginated/filterable (incl. `visibility`, and `plugin` for the templates that use a plugin). |
+| `GET` | `/pipeline-templates/{id}` | Fetch a template. Carries `version` and `usageCount` (your org's live pipelines made from it), as each list entry does. |
+| `GET` | `/pipeline-templates/plugin-check?ids=` | For up to 50 template ids, the plugins each references that your org can't resolve: `{ checks: { <id>: { missing: [names] } } }` (`templates:read`). A template you can't read is left out. |
 | `POST` | `/pipeline-templates/{id}/instantiate` | Render → `{ props, description, keywords, pluginWarnings? }` (`templates:read`). Body: `{ project, organization?, pipelineName?, inputs? }` — `organization` may be omitted: the props get your org's identity, and a different one is refused (400 `PIPELINE_ORGANIZATION_MISMATCH`). Creates nothing. 400 when a `synth.source` placeholder has no value. |
 | `POST` | `/pipeline-templates` | Author a template (`templates:write`). Defaults to `visibility: private`; `org` shares it org-wide, `public` needs `templates:publish`. |
 | `PUT` / `DELETE` | `/pipeline-templates/{id}` | Update / soft-delete (`templates:write`, plus `templates:publish` for a `public` template and authorship for a `private` one). |

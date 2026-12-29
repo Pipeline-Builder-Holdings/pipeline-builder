@@ -34,11 +34,13 @@ const CATALOG_PAGE = 200;
  * public plugin page's; the card shows the pipeline reference to write.
  */
 export function CatalogTab({
-  canInstall, usage, initialQuery = '',
+  canInstall, usage, templateUsage = {}, initialQuery = '',
 }: {
   canInstall: boolean;
   /** `GET /plugins/plugin-usage` counts (keyed by reference). */
   usage: Record<string, number>;
+  /** Its `templateCounts`: the templates the caller can see that reference each plugin. */
+  templateUsage?: Record<string, number>;
   initialQuery?: string;
 }) {
   const [q, setQ] = useState(initialQuery);
@@ -124,7 +126,7 @@ export function CatalogTab({
       ) : (
         <ul className="grid gap-3 md:grid-cols-2" aria-label="Catalog listings">
           {entries.map((entry) => (
-            <CatalogCard key={entry.listing.id} entry={entry} canInstall={canInstall} usage={usage} onChanged={afterChange} />
+            <CatalogCard key={entry.listing.id} entry={entry} canInstall={canInstall} usage={usage} templateUsage={templateUsage} onChanged={afterChange} />
           ))}
         </ul>
       )}
@@ -139,14 +141,16 @@ export function CatalogTab({
   );
 }
 
-function CatalogCard({ entry, canInstall, usage, onChanged }: {
+function CatalogCard({ entry, canInstall, usage, templateUsage, onChanged }: {
   entry: CatalogEntry;
   canInstall: boolean;
   usage: Record<string, number>;
+  templateUsage: Record<string, number>;
   onChanged: () => void;
 }) {
   const { listing, resolved, reference } = entry;
   const used = listingUsage(listing, usage, { shadowed: !!entry.shadowedBy });
+  const inTemplates = listingUsage(listing, templateUsage, { shadowed: !!entry.shadowedBy });
   return (
     <Card as="li" className="flex flex-col gap-3 p-4" data-testid="catalog-card">
       <div className="flex items-start justify-between gap-3">
@@ -173,6 +177,14 @@ function CatalogCard({ entry, canInstall, usage, onChanged }: {
           <p className="text-xs text-fg-subtle">
             Reference: <code className="font-mono">{formatReference(reference)}</code>
             {used > 0 && <> · used by {used} pipeline{used === 1 ? '' : 's'}</>}
+            {inTemplates > 0 && (
+              <>
+                {' · '}
+                <Link href={`/dashboard/templates?plugin=${encodeURIComponent(listing.name)}`} className="text-link">
+                  in {inTemplates} template{inTemplates === 1 ? '' : 's'}
+                </Link>
+              </>
+            )}
           </p>
           {entry.shadowedBy && (
             <p className="text-xs text-warning-strong">

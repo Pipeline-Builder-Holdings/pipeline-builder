@@ -12,3 +12,28 @@ export function withoutToolchainPin<T extends Record<string, unknown> | null | u
   const { toolchain: _toolchain, ...rest } = props as Record<string, unknown>;
   return rest as T;
 }
+
+/**
+ * Whether an update changes the body a pipeline is made from: new `props` or
+ * `inputs` that differ from the stored ones. Compared by value (key order
+ * aside), so re-sending the same body — the sample seeder PUTs every template
+ * on each run — is no change.
+ */
+export function templateBodyChanged(
+  existing: { props?: unknown; inputs?: unknown },
+  props: Record<string, unknown> | undefined,
+  inputs: unknown[] | undefined,
+): boolean {
+  if (props !== undefined && canonical(props) !== canonical(existing.props ?? {})) return true;
+  if (inputs !== undefined && canonical(inputs) !== canonical(existing.inputs ?? [])) return true;
+  return false;
+}
+
+/** JSON with object keys sorted, so equal values compare equal as strings. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) => (
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+      : v
+  ));
+}

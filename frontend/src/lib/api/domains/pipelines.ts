@@ -347,6 +347,17 @@ export function pipelinesApi(core: ApiCore) {
      * `pipeline` is the saved row's identity, not the full record; `warnings`
      * are why the DORA deploy attribution this config produces may be wrong.
      */
+    /**
+     * "I've seen what the template changed": move the pipeline's template
+     * baseline to the template's current version (clears the "updated since"
+     * notice). Nothing from the template is applied to the pipeline.
+     */
+    reviewPipelineTemplateChanges: async (id: string) => {
+      return core.request<ApiResponse<{ pipeline: Pipeline }>>(
+        `/api/pipelines/${encodeURIComponent(id)}/template-review`, { method: 'POST' },
+      );
+    },
+
     createPipeline: async (data: CreatePipelineData, opts?: ProposedByOptions) => {
       return core.request<ApiResponse<{
         pipeline: Pick<Pipeline, 'id' | 'project' | 'organization' | 'pipelineName' | 'visibility' | 'isDefault' | 'isActive' | 'createdAt' | 'createdBy'>;

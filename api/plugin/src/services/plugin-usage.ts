@@ -3,11 +3,14 @@
 
 /**
  * Which of an org's pipelines use ONE plugin — `GET /plugins/plugin-usage?name=`'s
- * `pipelines` (who an upgrade of it affects).
+ * `pipelines` (who an upgrade of it affects) — and how many templates the
+ * caller can see reference each plugin (its `templateCounts`).
  */
 
-import { executeRows, privateRungSql, stepLabelOf } from '@pipeline-builder/pipeline-data';
+import { SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
+import { executeRows, privateRungSql, runAsSysadminRead, stepLabelOf } from '@pipeline-builder/pipeline-data';
 import { sql } from 'drizzle-orm';
+import { pipelinePluginRefs } from '../helpers/pipeline-plugin-refs.js';
 
 /** Most pipelines `GET /plugins/plugin-usage?name=` lists for one plugin. */
 export const PLUGIN_USAGE_PIPELINES_CAP = 50;
@@ -57,4 +60,48 @@ export async function pipelinesUsing(
     })),
     truncated: rows.length > PLUGIN_USAGE_PIPELINES_CAP,
   };
+}
+
+/**
+ * How many templates the caller can see reference each plugin, keyed like
+ * `counts` (the bare `name` for an unqualified reference, `publisher/name` for
+ * a qualified one): the org's live templates (another author's private draft
+ * left out for the request's viewer, as every read does) plus the catalog — the
+ * system org's and the parent org's `public` ones. Zero-count keys are absent.
+ *
+ * Its own read, opened with `openTx` (pipeline-data's `withTenantTx` in the
+ * route): RLS lets a tenant see only its own and the system org's templates, so
+ * with a parent org the read is widened as `CrudService` widens the template
+ * list — the WHERE built here, before the widening, is the gate, and its
+ * private rung reflects the real caller, not the widened scope.
+ */
+export async function templateCountsByPlugin(
+  openTx: <T>(fn: (tx: Parameters<typeof executeRows>[0]) => Promise<T>) => Promise<T>,
+  orgId: string,
+  parentOrgId: string | undefined,
+): Promise<Record<string, number>> {
+  const catalogOrgs = [SYSTEM_ORG_ID.toLowerCase(), ...(parentOrgId ? [parentOrgId.toLowerCase()] : [])];
+  const query = sql`
+    SELECT CASE WHEN COALESCE(ref->>'publisher', '') = '' THEN ref->>'name'
+                ELSE (ref->>'publisher') || '/' || (ref->>'name') END AS ref_key,
+           COUNT(DISTINCT t.id) AS cnt
+      FROM pipeline_templates t,
+           ${pipelinePluginRefs(sql`t.props`)}
+     WHERE t.is_active = true
+       AND t.deleted_at IS NULL
+       AND ref->>'name' IS NOT NULL
+       AND (
+         (t.org_id = ${orgId} AND ${privateRungSql('t')})
+         OR (t.visibility = 'public' AND t.org_id IN (${sql.join(catalogOrgs.map((o) => sql`${o}`), sql`, `)}))
+       )
+     GROUP BY 1
+  `;
+  const read = () => openTx((tx) => executeRows<{ ref_key: string; cnt: string | number }>(tx, query));
+  const rows = await (parentOrgId ? runAsSysadminRead(read) : read());
+  const counts: Record<string, number> = {};
+  for (const row of rows) {
+    const n = typeof row.cnt === 'number' ? row.cnt : parseInt(String(row.cnt), 10);
+    if (row.ref_key && Number.isFinite(n) && n > 0) counts[row.ref_key] = n;
+  }
+  return counts;
 }

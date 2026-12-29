@@ -66,6 +66,11 @@ jest.unstable_mockModule('../src/services/pipeline-service.js', () => ({
     update: mockUpdate,
   },
 }));
+// The template a pipeline was made from (template-review reads it as the caller may).
+const mockFindTemplate = jest.fn<AnyFn>();
+jest.unstable_mockModule('../src/services/pipeline-template-service.js', () => ({
+  pipelineTemplateService: { findById: (...a: unknown[]) => mockFindTemplate(...a) },
+}));
 
 // The compliance re-check, driven per test (the relevance rule is the real one's).
 const mockComplianceCheck = jest.fn<AnyFn>(async () => ({ status: 'ok' }));
@@ -540,5 +545,60 @@ describe('PUT /pipelines/:id — plugin security fixes election', () => {
     await handler(mockReq({ body: { remediationUpgrades: 'apply' } }), mockRes());
     expect(mockElectionRefusal).not.toHaveBeenCalled();
     expect(recordAudit).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'pipeline.remediation-upgrades.update' }));
+  });
+});
+
+describe('POST /:id/template-review', () => {
+  const handler = () => getHandler('post', '/:id/template-review');
+  const res = () => {
+    const r: any = { status: jest.fn<AnyFn>(), json: jest.fn<AnyFn>() };
+    r.status.mockReturnValue(r);
+    return r;
+  };
+  const made = { ...existingPipeline, templateId: 't-1', templateName: 'old-name', templateVersion: 2 };
+  const template = { id: 't-1', name: 'node-service', version: 5, props: { project: '{{ vars.repo }}' }, inputs: [{ name: 'repo', type: 'string' }] };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (requireVisibilityWriteAccess as jest.Mock<AnyFn>).mockReturnValue(true);
+    mockFindById.mockResolvedValue(made);
+    mockFindTemplate.mockResolvedValue(template);
+    mockUpdate.mockImplementation(async (_id: string, data: Record<string, unknown>) => ({ ...made, ...data }));
+  });
+
+  it('moves the baseline to the template\'s current version, name and body — never the props — audited', async () => {
+    const r = res();
+    await handler()(mockReq({ body: {}, user: { parentOrganizationId: 'root' } }), r);
+    expect(r.status).toHaveBeenCalledWith(200);
+    expect(mockFindTemplate).toHaveBeenCalledWith('t-1', 'org-1', 'root');
+    expect(mockUpdate).toHaveBeenCalledWith('pipeline-uuid-1', {
+      templateName: 'node-service', templateVersion: 5, templateSnapshot: { props: template.props, inputs: template.inputs },
+    }, 'org-1', 'user-1');
+    expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'pipeline.update',
+      targetId: 'pipeline-uuid-1',
+      details: expect.objectContaining({ templateReview: { templateId: 't-1', from: 2, to: 5 } }),
+    }));
+  });
+
+  it('400s a pipeline not made from a template; 404s a missing pipeline or template; stops on the ladder', async () => {
+    mockFindById.mockResolvedValueOnce(existingPipeline);
+    const notMade = res();
+    await handler()(mockReq({ body: {} }), notMade);
+    expect(notMade.status).toHaveBeenCalledWith(400);
+
+    mockFindById.mockResolvedValueOnce(null);
+    const noPipeline = res();
+    await handler()(mockReq({ body: {} }), noPipeline);
+    expect(noPipeline.status).toHaveBeenCalledWith(404);
+
+    mockFindTemplate.mockResolvedValueOnce(null);
+    const noTemplate = res();
+    await handler()(mockReq({ body: {} }), noTemplate);
+    expect(noTemplate.status).toHaveBeenCalledWith(404);
+
+    (requireVisibilityWriteAccess as jest.Mock<AnyFn>).mockReturnValueOnce(false);
+    await handler()(mockReq({ body: {} }), res());
+    expect(mockUpdate).not.toHaveBeenCalled();
   });
 });

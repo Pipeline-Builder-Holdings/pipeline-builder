@@ -33,3 +33,13 @@ export interface TemplateInput {
   /** Optional fixed choice set (renders as a select in the UI). */
   readonly options?: string[];
 }
+
+/**
+ * A template's body as one version of it stood: what a pipeline made from it
+ * keeps (`pipelines.template_snapshot`), so a later version can be shown as a
+ * change against the one the pipeline was made from.
+ */
+export interface PipelineTemplateSnapshot {
+  readonly props: Record<string, unknown>;
+  readonly inputs: TemplateInput[];
+}

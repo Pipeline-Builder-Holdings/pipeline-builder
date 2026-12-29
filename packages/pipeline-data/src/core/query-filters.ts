@@ -54,6 +54,8 @@ export interface PipelineTemplateFilter extends CommonFilter {
   readonly keyword?: string;
   /** `own` = the caller's org's templates; `catalog` = other orgs' public ones (system, parent). */
   readonly scope?: 'own' | 'catalog';
+  /** Only templates that reference this plugin name (stage step or synth). */
+  readonly plugin?: string;
   // Sharing rung + viewer context are inherited from CommonFilter.
 }
 

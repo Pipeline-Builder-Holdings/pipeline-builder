@@ -88,10 +88,25 @@ describe('buildPipelineConditions', () => {
   });
 });
 
+describe('buildPipelineConditions: no system catalog', () => {
+  // A pipeline is bound to its org's accounts and secrets: another org can
+  // neither deploy nor edit one, so system-org pipelines reach no other org.
+  // A team still sees its parent org's public pipelines.
+  it('never widens a pipeline read to the system org', () => {
+    const dialect = new PgDialect();
+    const tenant = dialect.sqlToQuery(and(...buildPipelineConditions({}, 'org-1'))!);
+    expect(tenant.params).not.toContain('000000000000000000000001');
+    const team = dialect.sqlToQuery(and(...buildPipelineConditions({}, 'team-1', 'parent-1'))!);
+    expect(team.params).toContain('parent-1');
+    expect(team.params).not.toContain('000000000000000000000001');
+    const anonymous = dialect.sqlToQuery(and(...buildPipelineConditions({}, undefined))!);
+    expect(anonymous.sql).toContain('false');
+  });
+});
+
 describe('buildPluginConditions', () => {
   // Plugin ecosystem: a system-org plugin row never reaches
   // OTHER orgs — the Official catalog resolves as listings through installs.
-  // Pipelines keep the plain system-public rule.
   it('never widens a plugin read to the system org (Official plugins are listings)', () => {
     const dialect = new PgDialect();
     const tenant = dialect.sqlToQuery(and(...buildPluginConditions({}, 'org-1'))!);
@@ -101,8 +116,6 @@ describe('buildPluginConditions', () => {
     expect(team.params).not.toContain('000000000000000000000001');
     const anonymous = dialect.sqlToQuery(and(...buildPluginConditions({}, undefined))!);
     expect(anonymous.sql).toContain('false');
-    const pipelines = dialect.sqlToQuery(and(...buildPipelineConditions({}, 'org-1'))!);
-    expect(pipelines.params).toContain('000000000000000000000001');
   });
 
   it('returns conditions for empty filter', () => {

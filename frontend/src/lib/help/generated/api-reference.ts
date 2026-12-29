@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 624f4d87a69a89ab76701d2a2ae1efe387d751263457bd68210db4e2aededc56
+// SOURCE-SHA256: 5bf132ce9cf9c0ba0e2ad02f75422c9aba5c03cb672f76549d2421f5fb3dd7de
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -2625,7 +2625,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "95 routes, from frontend/src/generated/route-table/pipeline.json."
+          "content": "97 routes, from frontend/src/generated/route-table/pipeline.json."
         },
         {
           "type": "table",
@@ -2696,6 +2696,13 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/pipeline-templates/deleted",
+              "templates:read",
+              "apiCalls",
+              "—"
+            ],
+            [
+              "GET",
+              "/pipeline-templates/plugin-check",
               "templates:read",
               "apiCalls",
               "—"
@@ -2839,6 +2846,13 @@ export const apiReferenceTopic: HelpTopic = {
               "compliance:write; MFA session (aal2); step-up",
               "apiCalls",
               "pipeline.step_exemption.approve, pipeline.step_exemption.reject"
+            ],
+            [
+              "POST",
+              "/pipelines/:id/template-review",
+              "pipelines:write",
+              "apiCalls",
+              "pipeline.update"
             ],
             [
               "GET",
