@@ -131,12 +131,24 @@ describe('validateFormState', () => {
       expect(validateFormState(state)['synth.codestar.repo']).toBeUndefined();
     });
 
+    it('a GitHub token secret: a reference only, as the service does', () => {
+      const state = createInitialFormState();
+      state.synth.sourceType = 'github';
+      state.synth.github.repo = 'acme/web';
+      state.synth.github.token = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB';
+      expect(validateFormState(state)['synth.github.token']).toMatch(/never stored in the pipeline/);
+      for (const ok of ['', 'secretsmanager:github-token', 'arn:aws:secretsmanager:us-east-1:123456789012:secret:gh-AbCd', '{{ pipeline.vars.gh }}']) {
+        state.synth.github.token = ok;
+        expect(validateFormState(state)['synth.github.token']).toBeUndefined();
+      }
+    });
+
     it('refuses a connection ARN that is not a CodeConnections connection, as the service does', () => {
       const state = validState();
       state.synth.sourceType = 'codestar';
       state.synth.codestar.repo = 'acme/web';
       state.synth.codestar.connectionArn = 'arn:aws:iam::123456789012:role/x';
-      expect(validateFormState(state)['synth.codestar.connectionArn']).toMatch(/source connection/);
+      expect(validateFormState(state)['synth.codestar.connectionArn']).toMatch(/CodeConnections connection/);
       state.synth.codestar.connectionArn = 'arn:aws:codeconnections:us-east-1:123456789012:connection/abc-123';
       expect(validateFormState(state)['synth.codestar.connectionArn']).toBeUndefined();
     });

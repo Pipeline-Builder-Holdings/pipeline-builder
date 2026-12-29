@@ -116,7 +116,18 @@ jobs:
       # base digest and today's apt archive, not a cached layer from last week.
       - name: Build plugin-base:26.10
         if: ${{ matrix.tag != 'pipeline-bootstrap' }}
-        run: docker build --pull --no-cache --progress plain -t plugin-base:26.10 deploy/plugins/_base/_plugin-base
+        run: |
+          set -euo pipefail
+          # plugin-base's FROM pulls from public.ecr.aws, whose anonymous pulls
+          # answer "429 toomanyrequests: Data limit exceeded" on shared runner
+          # IPs (17 of 60 build jobs, 2026-12). Docker Hub serves the identical
+          # index (same digest) and has not rate-limited a runner (0 of 35 jobs), so CI
+          # maps the pinned ref there. The Dockerfile stays as it is (Renovate,
+          # EKS builds); the digest still pins exactly what is built.
+          from="$(sed -nE 's#^FROM[[:space:]]+(public\.ecr\.aws/docker/library/[^[:space:]]+).*#\1#p' deploy/plugins/_base/_plugin-base/Dockerfile)"
+          [ -n "$from" ] || { echo "::error::no public.ecr.aws FROM in _plugin-base/Dockerfile"; exit 1; }
+          hub_ctx="${from}=docker-image://docker.io/library/${from#public.ecr.aws/docker/library/}"
+          docker build --pull --no-cache --progress plain --build-context "$hub_ctx" -t plugin-base:26.10 deploy/plugins/_base/_plugin-base
 
       - name: Build ${{ matrix.tag }}
         if: ${{ matrix.tag != 'plugin-base:26.10' }}

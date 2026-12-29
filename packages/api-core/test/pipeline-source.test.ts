@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from '@jest/globals';
 import {
+  githubTokenProblem, GITHUB_TOKEN_SECRET_MESSAGE,
   CONNECTION_ARN_PATTERN,
   GITHUB_TOKEN_STORE_COMMAND,
   githubOwnerProblem,
@@ -28,7 +29,7 @@ describe('pipelineSourceProblem', () => {
 
   it('refuses a codestar source with no connection ARN, or one that is not a CodeConnections ARN', () => {
     expect(pipelineSourceProblem({ type: 'codestar', options: { repo: 'acme/app' } })).toEqual(
-      expect.objectContaining({ field: 'synth.source.options.connectionArn', message: expect.stringContaining('source connection') }),
+      expect.objectContaining({ field: 'synth.source.options.connectionArn', message: expect.stringContaining('CodeConnections connection') }),
     );
     expect(pipelineSourceProblem({ type: 'codestar', options: { repo: 'acme/app', connectionArn: '' } })?.field).toBe('synth.source.options.connectionArn');
     expect(pipelineSourceProblem({ type: 'codestar', options: { repo: 'acme/app', connectionArn: 'arn:aws:iam::123456789012:role/x' } })?.field).toBe('synth.source.options.connectionArn');
@@ -101,5 +102,23 @@ describe('per-owner GitHub tokens', () => {
     expect(githubTokenStoreCommand()).toBe(GITHUB_TOKEN_STORE_COMMAND);
     expect(githubTokenStoreCommand('AcmeCorp')).toBe('pipeline-manager infra store-github-token --region <region> --owner acmecorp');
     expect(githubTokenStoreCommand(undefined, 'eu-west-2')).toBe('pipeline-manager infra store-github-token --region eu-west-2');
+  });
+});
+
+describe('GitHub source token: a secret reference only', () => {
+  const github = (token: unknown) => ({ type: 'github', options: { repo: 'acme/web', token } });
+
+  it.each([
+    undefined, '', '  ', 'secretsmanager:github-token', 'SECRETSMANAGER:acme/gh',
+    'arn:aws:secretsmanager:us-east-1:123456789012:secret:gh-AbCd', 'arn:aws-us-gov:secretsmanager:us-gov-west-1:1:secret:x',
+    '{{ pipeline.vars.ghSecret }}',
+  ])('accepts %p', (token) => {
+    expect(githubTokenProblem(token)).toBeNull();
+    expect(pipelineSourceProblem(github(token))).toBeNull();
+  });
+
+  it.each(['ghp_0123456789abcdefghijklmnopqrstuvwxyzAB', 'github_pat_11ABC', 'secretsmanager:', 'my-token', 42])('refuses %p, naming the field', (token) => {
+    expect(githubTokenProblem(token)).toBe(GITHUB_TOKEN_SECRET_MESSAGE);
+    expect(pipelineSourceProblem(github(token))).toEqual({ field: 'synth.source.options.token', message: GITHUB_TOKEN_SECRET_MESSAGE });
   });
 });

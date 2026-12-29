@@ -761,8 +761,22 @@ describe('POST /pipelines (create) — the source must be deployable', () => {
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       code: 'PIPELINE_SOURCE_INVALID',
       field: 'synth.source.options.connectionArn',
-      message: expect.stringContaining('source connection'),
+      message: expect.stringContaining('CodeConnections connection'),
     }));
+    expect(mockCreateAsDefault).not.toHaveBeenCalled();
+  });
+
+  it('refuses a GitHub source whose token is the token itself, not a secret reference', async () => {
+    const props = { synth: { source: { type: 'github', options: { repo: 'acme/app', token: 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB' } }, plugin: { name: 'cdk-synth' } } };
+    const res = mockRes();
+    await handler(mockReq({ body: { project: 'my-project', props } }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      code: 'PIPELINE_SOURCE_INVALID',
+      field: 'synth.source.options.token',
+      message: expect.stringContaining('never stored in the pipeline'),
+    }));
+    expect(JSON.stringify((res.json as jest.Mock).mock.calls)).not.toContain('ghp_');
     expect(mockCreateAsDefault).not.toHaveBeenCalled();
   });
 });
