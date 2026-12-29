@@ -363,7 +363,7 @@ describe('GET /pipelines/:id', () => {
 
   it('lets a non-admin view a visible public/system pipeline (findById enforces visibility; no public-access gate on reads)', async () => {
     // Regression: GET /:id previously applied requireVisibilityWriteAccess, which blocked
-    // non-admins from the system-org public pipelines that list returns. findById's
+    // non-admins from the parent-org public pipelines that list returns. findById's
     // read clause already scopes visibility, so any returned row is viewable.
     const pipeline = { id: 'uuid-1', pipelineName: 'shared', visibility: 'public' };
     mockFindById.mockResolvedValue(pipeline);

@@ -66,6 +66,9 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   loadAndPurge: (...a: unknown[]) => mockLoadAndPurge(...a),
 }));
 jest.unstable_mockModule('../src/services/pipeline-template-service.js', () => ({ pipelineTemplateService: svc }));
+// "Used by N pipelines": counted by the pipeline service in the caller's org.
+const mockCountByTemplate = jest.fn<AnyFn>();
+jest.unstable_mockModule('../src/services/pipeline-service.js', () => ({ pipelineService: { countByTemplate: (...a: unknown[]) => mockCountByTemplate(...a) } }));
 jest.unstable_mockModule('../src/helpers/plugin-save-check.js', () => ({ checkPipelinePlugins: (...a: unknown[]) => mockCheckPlugins(...a) }));
 jest.unstable_mockModule('../src/helpers/plugin-contract-check.js', () => ({
   // Every export, so modules elsewhere in the route's graph still link.
@@ -106,7 +109,8 @@ beforeEach(() => {
   svc.create.mockImplementation(async (v: any) => ({ id: 't-new', ...v }));
   svc.update.mockImplementation(async (id: string, v: any) => ({ ...template, id, ...v }));
   svc.delete.mockResolvedValue(template);
-  mockCheckPlugins.mockResolvedValue({ refusals: [], warnings: [] });
+  mockCheckPlugins.mockResolvedValue({ refusals: [], warnings: [], unresolved: [] });
+  mockCountByTemplate.mockResolvedValue({});
   mockCheckBehaviors.mockResolvedValue([]);
   mockInstantiate.mockReturnValue({ project: 'p', synth: { plugin: { name: 'cdk-synth' } } });
 });
@@ -121,6 +125,16 @@ describe('reads', () => {
     const bad = res();
     await handler('get', '/')(req({ query: { invalid: '1' } }), bad);
     expect(bad.status).toHaveBeenCalledWith(400);
+  });
+
+  it('passes the My templates / Catalog scope through to the service', async () => {
+    svc.findPaginated.mockResolvedValue({ data: [], total: 0, limit: 10, offset: 0, hasMore: false });
+    for (const scope of ['own', 'catalog']) {
+      const r = res();
+      await handler('get', '/')(req({ query: { scope } }), r);
+      expect(r.status).toHaveBeenCalledWith(200);
+      expect(svc.findPaginated).toHaveBeenLastCalledWith(expect.objectContaining({ scope }), 'acme', expect.anything(), undefined);
+    }
   });
 
   it('lists the deleted templates the viewer may see (another member\'s private draft hidden)', async () => {
@@ -141,6 +155,73 @@ describe('reads', () => {
     const missing = res();
     await handler('get', '/:id')(req(), missing);
     expect(missing.status).toHaveBeenCalledWith(404);
+  });
+});
+
+describe('used by N pipelines', () => {
+  it('each listed template carries its usage count in the caller\'s org (0 when none)', async () => {
+    svc.findPaginated.mockResolvedValue({ data: [template, { ...template, id: 't-2' }], total: 2, limit: 10, offset: 0, hasMore: false });
+    mockCountByTemplate.mockResolvedValue({ 't-1': 3 });
+    const r = res();
+    await handler('get', '/')(req(), r);
+    expect(mockCountByTemplate).toHaveBeenCalledWith(['t-1', 't-2'], 'acme');
+    expect(body(r).data.templates.map((t: any) => [t.id, t.usageCount])).toEqual([['t-1', 3], ['t-2', 0]]);
+  });
+
+  it('one template carries it too', async () => {
+    mockCountByTemplate.mockResolvedValue({ 't-1': 2 });
+    const r = res();
+    await handler('get', '/:id')(req(), r);
+    expect(body(r).data.template.usageCount).toBe(2);
+  });
+});
+
+describe('GET /plugin-check', () => {
+  const ID1 = '11111111-1111-4111-8111-111111111111';
+  const ID2 = '22222222-2222-4222-8222-222222222222';
+
+  it('names, per template, the plugins this org cannot resolve (unresolved or refused), sorted and deduplicated', async () => {
+    svc.findById.mockImplementation(async (id: string) => (id === ID1 ? { ...template, id: ID1 } : id === ID2 ? { ...template, id: ID2 } : null));
+    mockCheckPlugins
+      .mockResolvedValueOnce({ unresolved: [{ plugin: 'snyk' }, { plugin: 'bandit' }], refusals: [{ plugin: 'snyk', refusal: { code: 'PLUGIN_NOT_INSTALLED' } }, { plugin: 'ok' }], warnings: [] })
+      .mockResolvedValueOnce({ unresolved: [], refusals: [], warnings: [] });
+    const r = res();
+    await handler('get', '/plugin-check')(req({ query: { ids: `${ID1},${ID2},${ID1}` }, user: { parentOrganizationId: 'root' } }), r);
+    expect(r.status).toHaveBeenCalledWith(200);
+    expect(body(r).data.checks).toEqual({ [ID1]: { missing: ['bandit', 'snyk'] }, [ID2]: { missing: [] } });
+    expect(svc.findById).toHaveBeenCalledWith(ID1, 'acme', 'root');
+  });
+
+  it('leaves out a template the caller cannot read and one whose check failed', async () => {
+    svc.findById.mockImplementation(async (id: string) => (id === ID1 ? { ...template, id: ID1 } : null));
+    mockCheckPlugins.mockRejectedValueOnce(new Error('plugin service down'));
+    const r = res();
+    await handler('get', '/plugin-check')(req({ query: { ids: `${ID1},${ID2}` } }), r);
+    expect(body(r).data.checks).toEqual({});
+  });
+
+  it('400s no ids, a non-id and more than a page', async () => {
+    for (const query of [{}, { ids: '' }, { ids: 'not-an-id' }, { ids: Array.from({ length: 51 }, (_, i) => `${String(i).padStart(8, '0')}-1111-4111-8111-111111111111`).join(',') }]) {
+      const r = res();
+      await handler('get', '/plugin-check')(req({ query }), r);
+      expect(r.status).toHaveBeenCalledWith(400);
+    }
+  });
+});
+
+describe('template version', () => {
+  it('goes up when the body (props or inputs) changes, and not for metadata or a re-sent identical body', async () => {
+    svc.findById.mockResolvedValue({ ...template, version: 4, props: { project: 'p', synth: { plugin: { name: 'cdk-synth' } } }, inputs: [{ name: 'repo', type: 'string' }] });
+    const put = async (b: Record<string, unknown>) => {
+      const r = res();
+      await handler('put', '/:id')(req({ body: b }), r);
+      return svc.update.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+    };
+    expect((await put({ props: { project: 'p', synth: { plugin: { name: 'cdk-synth' } }, stages: [] } })).version).toBe(5);
+    expect((await put({ inputs: [{ name: 'repo', type: 'string', required: true }] })).version).toBe(5);
+    expect((await put({ description: 'new words' })).version).toBeUndefined();
+    // Same body, keys in another order: no change (the seeder re-PUTs every run).
+    expect((await put({ props: { synth: { plugin: { name: 'cdk-synth' } }, project: 'p' }, inputs: [{ type: 'string', name: 'repo' }] })).version).toBeUndefined();
   });
 });
 

@@ -130,7 +130,15 @@ export interface BaseAccessFilter {
   isActive?: boolean | string;
   viewerUserId?: string;
   viewerIsSuperAdmin?: boolean;
+  /**
+   * Split the visible set in two (see `buildAccessControl`): `own` = the
+   * caller's org only, `catalog` = other orgs' public rows only. Absent = both.
+   */
+  scope?: CatalogScope;
 }
+
+/** The two halves of a caller's visible catalog: their own org's, and everyone else's public rows. */
+export type CatalogScope = 'own' | 'catalog';
 
 /** Fail-closed predicate: matches no rows. */
 export const NO_ROWS: SQL = sql`false`;
@@ -192,6 +200,11 @@ export class AccessControlQueryBuilder<
    * An explicit `visibility` filter NARROWS within that set, never widens it —
    * so `?visibility=public` still surfaces the system-org catalog.
    *
+   * `scope` also only narrows, picking one side of that OR: `own` keeps the
+   * own-org branch, `catalog` the other-org public branch. A caller IN the
+   * system org owns the system catalog, so its `catalog` holds only a parent
+   * org's rows (none, for the system org itself).
+   *
    * Fails CLOSED on both axes: no `orgId` (anonymous) ⇒ system-org public only;
    * no `viewerUserId` ⇒ the private rung matches nothing rather than everything.
    * `viewerIsSuperAdmin` lifts the private rung only — a platform operator
@@ -217,6 +230,8 @@ export class AccessControlQueryBuilder<
       // An anonymous caller asking for a narrower rung gets nothing, rather than
       // having the narrowing silently ignored.
       if (requested !== undefined && requested !== 'public') conditions.push(NO_ROWS);
+      // An anonymous caller owns nothing.
+      if (filter.scope === 'own') conditions.push(NO_ROWS);
       return conditions;
     }
 
@@ -229,12 +244,20 @@ export class AccessControlQueryBuilder<
       : and(eq(this.schema.orgId, normalizedOrgId), or(ne(this.schema.visibility, 'private'), ownDraftsOnly)!)!;
 
     // Rows from OTHER orgs are only ever visible at the `public` rung.
-    const otherOrgScopes: SQL[] = [];
-    if (systemCatalog) otherOrgScopes.push(eq(this.schema.orgId, SYSTEM_ORG_ID));
-    if (parentOrgId) otherOrgScopes.push(eq(this.schema.orgId, parentOrgId.toLowerCase()));
-    conditions.push(otherOrgScopes.length > 0
-      ? or(ownOrg, and(eq(this.schema.visibility, 'public'), or(...otherOrgScopes)!)!)!
-      : ownOrg);
+    // (A caller in the system org, or a team under its own org, owns those rows:
+    // they are already in `ownOrg`, so they never count as another org's.)
+    const otherOrgIds = new Set<string>();
+    if (systemCatalog) otherOrgIds.add(SYSTEM_ORG_ID);
+    if (parentOrgId) otherOrgIds.add(parentOrgId.toLowerCase());
+    otherOrgIds.delete(normalizedOrgId);
+    const otherOrgScopes: SQL[] = [...otherOrgIds].map((id) => eq(this.schema.orgId, id));
+    const otherOrgs = otherOrgScopes.length > 0
+      ? and(eq(this.schema.visibility, 'public'), or(...otherOrgScopes)!)!
+      : undefined;
+
+    if (filter.scope === 'own') conditions.push(ownOrg);
+    else if (filter.scope === 'catalog') conditions.push(otherOrgs ?? NO_ROWS);
+    else conditions.push(otherOrgs ? or(ownOrg, otherOrgs)! : ownOrg);
 
     if (requested !== undefined) conditions.push(eq(this.schema.visibility, requested));
 

@@ -634,7 +634,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 
 ### Pipeline Service — every route
 
-95 routes, from `frontend/src/generated/route-table/pipeline.json`.
+97 routes, from `frontend/src/generated/route-table/pipeline.json`.
 
 | Method | Endpoint | Requires | Meters | Audit action |
 |--------|----------|----------|--------|--------------|
@@ -647,6 +647,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 | `POST` | `/pipeline-templates/:id/purge` | `templates:write`; step-up | `apiCalls` | `pipeline_template.purge` |
 | `POST` | `/pipeline-templates/:id/restore` | `templates:write`; step-up | `apiCalls` | `pipeline_template.restore` |
 | `GET` | `/pipeline-templates/deleted` | `templates:read` | `apiCalls` | — |
+| `GET` | `/pipeline-templates/plugin-check` | `templates:read` | `apiCalls` | — |
 | `GET` | `/pipelines` | `pipelines:read` | `apiCalls` | — |
 | `POST` | `/pipelines` | `pipelines:write` | `apiCalls` | `pipeline.create`, `pipeline.update`, `pipeline.remediation-upgrades.update` |
 | `DELETE` | `/pipelines/:id` | `pipelines:write` | `apiCalls` | `pipeline.delete` |
@@ -667,6 +668,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 | `POST` | `/pipelines/:id/step-exemptions` | `pipelines:write` | `apiCalls` | `pipeline.step_exemption.request` |
 | `DELETE` | `/pipelines/:id/step-exemptions/:exemptionId` | `pipelines:write` | `apiCalls` | `pipeline.step_exemption.revoke` |
 | `PUT` | `/pipelines/:id/step-exemptions/:exemptionId/review` | `compliance:write`; MFA session (aal2); step-up | `apiCalls` | `pipeline.step_exemption.approve`, `pipeline.step_exemption.reject` |
+| `POST` | `/pipelines/:id/template-review` | `pipelines:write` | `apiCalls` | `pipeline.update` |
 | `GET` | `/pipelines/:pipelineId/deploy-targets` | `pipelines:write` | `apiCalls` | — |
 | `POST` | `/pipelines/:pipelineId/deploys` | `pipelines:write`; MFA session (aal2); step-up | `apiCalls` | `pipeline.deploy.request` |
 | `GET` | `/pipelines/:pipelineId/deploys/:requestId` | `pipelines:read` | `apiCalls` | — |

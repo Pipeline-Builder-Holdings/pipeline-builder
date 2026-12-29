@@ -29,7 +29,7 @@ import { resolveListedLookup, shadowedListing, verifyListedImage } from '../serv
 import { pluginRowState, type PluginRowState } from '../services/plugin-row-state.js';
 import { notifyPipelineVulnerable } from '../services/plugin-security-notifications.js';
 import { pluginService } from '../services/plugin-service.js';
-import { pipelinesUsing } from '../services/plugin-usage.js';
+import { pipelinesUsing, templateCountsByPlugin } from '../services/plugin-usage.js';
 import { recordPluginUse } from '../services/tidy/usage.js';
 
 /**
@@ -507,6 +507,11 @@ export function createReadPluginRoutes(): Router {
   // author's PRIVATE pipeline is left out (as every pipeline read does). It names pipelines,
   // so it needs `pipelines:read` too (403 naming it). With `name`, `versions` is that
   // plugin's only. Without `name` the answer is unchanged.
+  //
+  // `templateCounts` is `counts` for templates, keyed the same way: the
+  // templates the caller can see (their org's, a parent's public ones and the
+  // system catalog; another author's private draft left out) that reference
+  // each plugin, so a yank or a deprecation can say which starters it touches.
   router.get('/plugin-usage', requirePermission('plugins:read'), withRoute(async ({ req, res, ctx, orgId }) => {
     const one = pluginUsageTarget(req.query as Record<string, unknown>);
     if (typeof one === 'string') return sendBadRequest(res, one, ErrorCode.VALIDATION_ERROR);
@@ -554,6 +559,7 @@ export function createReadPluginRoutes(): Router {
       `);
       return { rows: refRows, versionRows: resolvedRows, usedBy: one ? await pipelinesUsing(tx, orgId, one) : null };
     });
+    const templateCounts = await templateCountsByPlugin(withTenantTx, orgId, parentOrgIdOf(req));
     const counts: Record<string, number> = {};
     for (const row of rows) {
       const n = typeof row.cnt === 'number' ? row.cnt : parseInt(String(row.cnt), 10);
@@ -570,7 +576,7 @@ export function createReadPluginRoutes(): Router {
     }));
     ctx.log('COMPLETED', 'Computed plugin usage', { distinct: Object.keys(counts).length, versions: versions.length, ...(usedBy ? { pipelines: usedBy.pipelines.length } : {}) });
     res.setHeader('Cache-Control', CoreConstants.CACHE_CONTROL_LIST);
-    return sendSuccess(res, 200, { counts, versions, ...(usedBy ?? {}) });
+    return sendSuccess(res, 200, { counts, templateCounts, versions, ...(usedBy ?? {}) });
   }));
 
   // GET /plugins — paginated list

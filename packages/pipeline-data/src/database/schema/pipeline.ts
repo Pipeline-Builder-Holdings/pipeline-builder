@@ -3,7 +3,7 @@
 
 import {
   SYSTEM_ORG_ID, type Criticality, type PipelineRemediationElection, type EntityLabels, type EntityLink, type Lifecycle, type MetaDataType,
-  type OwnerType, type Visibility,
+  type OwnerType, type PipelineTemplateSnapshot, type Visibility,
 } from '@pipeline-builder/api-core';
 import type { RunnerLinkDetail, RunnerLinkStatus } from '@pipeline-builder/api-core/pipeline-runners';
 import { sql } from 'drizzle-orm';
@@ -97,6 +97,19 @@ export const pipeline = pgTable('pipelines', {
   creationSource: varchar('creation_source', { length: 20 })
     .$type<PipelineCreationSource>(),
 
+  /**
+   * The template this pipeline was created from, as it stood then: its id and
+   * name (kept when the template is later renamed or deleted), the template
+   * `version` the pipeline was made from (or last reviewed against), and that
+   * version's body (`{ props, inputs }`), so "updated since" can show what the
+   * template changed. Null for a pipeline not made from a template. No foreign
+   * key: a purged template leaves its pipelines as they are.
+   */
+  templateId: uuid('template_id'),
+  templateName: varchar('template_name', { length: 255 }),
+  templateVersion: integer('template_version'),
+  templateSnapshot: jsonb('template_snapshot').$type<PipelineTemplateSnapshot>(),
+
   // Developer-portal catalog metadata (ownership / lifecycle / classification).
   // ownerId defaults to the creating user (set at insert), so every pipeline has
   // an owner for "my services" views; ownerType distinguishes user vs team.
@@ -171,6 +184,8 @@ export const pipeline = pgTable('pipelines', {
   orgVisibilityActiveIdx: index('pipeline_org_visibility_active_idx').on(table.orgId, table.visibility, table.isActive),
   // Drives the "my private drafts" leg of the visibility predicate.
   createdByIdx: index('pipeline_created_by_idx').on(table.orgId, table.createdBy),
+  // Drives a template's "used by N pipelines" count in the caller's org.
+  templateIdx: index('pipeline_template_id_idx').on(table.orgId, table.templateId).where(sql`deleted_at IS NULL AND template_id IS NOT NULL`),
 
   // Unique constraint on project + organization + orgId
   projectOrgUnique: uniqueIndex('pipeline_project_org_unique')

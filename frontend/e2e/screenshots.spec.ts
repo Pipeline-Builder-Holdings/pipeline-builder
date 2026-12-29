@@ -63,6 +63,22 @@ async function shoot(page: Page, name: string): Promise<void> {
 
 const PIPELINES = ok({ pipelines: [PIPELINE, { ...PIPELINE, id: '55555555-5555-4555-8555-555555555556', project: 'api', pipelineName: 'acme-api-pipeline', visibility: 'private' }], pagination: { total: 2, limit: 25, offset: 0, hasMore: false } });
 
+/** One of the org's own templates, and two from the system catalog, answered per `scope` (the page's two tabs). */
+const TEMPLATE_BASE = { createdBy: 'u-1', createdAt: '2026-11-01T00:00:00Z', updatedBy: 'u-1', updatedAt: '2026-11-01T00:00:00Z', keywords: [], props: {}, lifecycle: 'production', isActive: true, isDefault: false };
+const OWN_TEMPLATES = [
+  { ...TEMPLATE_BASE, id: '66666666-6666-4666-8666-666666666661', orgId: 'org-1', name: 'acme-service', description: 'Our Node service starter: build, test, deploy.', category: 'backend', visibility: 'org', inputs: [{ name: 'repo', type: 'string', required: true }] },
+];
+const CATALOG_TEMPLATES = [
+  { ...TEMPLATE_BASE, id: '66666666-6666-4666-8666-666666666662', orgId: '000000000000000000000001', createdBy: 'system', name: 'django-python', description: 'Django app: bandit and git-secrets scans, then synth.', category: 'backend', visibility: 'public', inputs: [{ name: 'repo', type: 'string', required: true }, { name: 'branch', type: 'string', default: 'main' }] },
+  { ...TEMPLATE_BASE, id: '66666666-6666-4666-8666-666666666663', orgId: '000000000000000000000001', createdBy: 'system', name: 'react-javascript', description: 'React app: npm audit and git-secrets scans, then bundle and synth.', category: 'frontend', visibility: 'public', inputs: [{ name: 'repo', type: 'string', required: true }] },
+];
+function stubTemplates(api: Backend) {
+  api.on('GET /api/pipeline-templates', (call) => {
+    const rows = call.query.get('scope') === 'catalog' ? CATALOG_TEMPLATES : OWN_TEMPLATES;
+    return ok({ templates: rows, pagination: { total: rows.length, limit: 24, offset: 0, hasMore: false } });
+  });
+}
+
 /** A deploy part-way through, as the pipeline page shows it. */
 function deployInProgress(api: Backend) {
   const srv = stubDeployablePipeline(api, {
@@ -82,7 +98,8 @@ const PAGES: Shot[] = [
   // The top of a never-deployed pipeline (no runner can deploy it: the long banner with its CLI alternative, the header actions).
   { name: 'pipeline-detail', open: async (page) => { const api = await frozen(page); stubDeployablePipeline(api); api.on(`GET /api/pipelines/${PIPELINE.id}/deploy-targets`, ok({ ...TARGETS, runners: [], preferred: null })); await page.goto(`/dashboard/pipelines/${PIPELINE.id}`); await settle(page); await expect(page.getByText('No account connector can deploy this pipeline.')).toBeVisible(); await page.evaluate(() => window.scrollTo(0, 0)); } },
   { name: 'plugins', open: async (page) => { const api = await frozen(page); api.on('GET /api/plugins', listOf([pluginRow(), pluginRow({ id: '44444444-4444-4444-8444-444444444445', name: 'node-build', version: '2.3.1', category: 'language', description: 'Build Node apps' })])); await page.goto('/dashboard/plugins'); await settle(page); await expect(page.getByRole('button', { name: 'node-build' })).toBeVisible(); } },
-  { name: 'templates', open: async (page) => { await frozen(page); await page.goto('/dashboard/templates'); await settle(page); } },
+  { name: 'templates', open: async (page) => { const api = await frozen(page); stubTemplates(api); await page.goto('/dashboard/templates'); await settle(page); await expect(page.getByRole('heading', { name: 'acme-service' })).toBeVisible(); } },
+  { name: 'templates-catalog', open: async (page) => { const api = await frozen(page); stubTemplates(api); await page.goto('/dashboard/templates?tab=catalog'); await settle(page); await expect(page.getByRole('heading', { name: 'django-python' })).toBeVisible(); } },
   { name: 'inbox-notifications', open: async (page) => { const api = await frozen(page); stubInbox(api); await page.goto('/dashboard/inbox?tab=notifications'); await settle(page); } },
   { name: 'inbox-messages', open: async (page) => { const api = await frozen(page); stubInbox(api); await page.goto('/dashboard/inbox?tab=messages'); await settle(page); } },
   { name: 'members', open: async (page) => { const api = await frozen(page, OWNER_WITH_TEAM); stubMembers(api); await page.goto('/dashboard/members?tab=members'); await settle(page); } },

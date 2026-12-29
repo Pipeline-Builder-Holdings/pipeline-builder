@@ -351,6 +351,28 @@ export class PipelineService extends CrudService<
    * collision check, the derived names for the registered-upsert freeze); a
    * caller tells back no more than the slot and the raw project.
    */
+  /**
+   * How many live pipelines in `orgId` were made from each of `templateIds`
+   * (`template_id`), for a template's "used by N pipelines". Counted in the
+   * caller's org only: a catalog template's other users are other orgs' business.
+   * A template no pipeline uses is absent from the result.
+   */
+  async countByTemplate(templateIds: string[], orgId: string): Promise<Record<string, number>> {
+    if (templateIds.length === 0) return {};
+    return withTenantTx(async (tx) => {
+      const rows = await tx
+        .select({ templateId: schema.pipeline.templateId, n: sql<number>`count(*)::int` })
+        .from(schema.pipeline)
+        .where(and(
+          eq(schema.pipeline.orgId, orgId),
+          inArray(schema.pipeline.templateId, templateIds),
+          sql`${schema.pipeline.deletedAt} IS NULL`,
+        ))
+        .groupBy(schema.pipeline.templateId);
+      return Object.fromEntries(rows.filter((r) => r.templateId).map((r) => [r.templateId as string, r.n]));
+    });
+  }
+
   async findOneBySlot(project: string, organization: string, orgId: string): Promise<
     {
       id: string;
@@ -402,7 +424,9 @@ export class PipelineService extends CrudService<
    * `mutable` so a re-create can legitimately refresh it.
    */
   private buildDefaultConflictSet(data: PipelineInsert, userId: string, keepVisibility = false): Record<string, unknown> {
-    const { id: _id, createdAt: _createdAt, createdBy: _createdBy, ownerId: _ownerId, ownerType: _ownerType, ...mutable } = data as Record<string, unknown>;
+    // `creationSource` too: how the pipeline first came to exist is provenance,
+    // and an overwrite does not make it a new one.
+    const { id: _id, createdAt: _createdAt, createdBy: _createdBy, ownerId: _ownerId, ownerType: _ownerType, creationSource: _creationSource, ...mutable } = data as Record<string, unknown>;
     // A create body without a visibility gets the `org` default on INSERT, but
     // must not overwrite the stored rung on the update branch.
     if (keepVisibility) delete mutable.visibility;

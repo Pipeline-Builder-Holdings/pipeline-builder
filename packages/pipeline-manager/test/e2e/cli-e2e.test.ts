@@ -185,6 +185,8 @@ describe('pipeline-manager e2e (stub platform)', () => {
       // No visibility / isActive either: unset flags are omitted, so the platform
       // applies its defaults (and an --upsert keeps the stored values).
       props,
+      // A definition file sent by the CLI, for the adoption report.
+      creationSource: 'cdk',
     });
     pipelineId = [...stub.state.pipelines.keys()][0]!;
     expect(res.stdout).toContain(pipelineId);

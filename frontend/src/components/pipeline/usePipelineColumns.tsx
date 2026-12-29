@@ -39,11 +39,16 @@ interface PipelineColumnOptions {
   canWriteRow: (pipeline: PipelineSummary) => boolean;
   onEdit: (pipeline: PipelineSummary) => void;
   onDelete: (pipeline: PipelineSummary) => void;
+  /**
+   * The viewer's parent org, when the viewer is a team. A row it owns is its
+   * `public` pipeline seen from the team: badged (and read-only for the team).
+   */
+  parentOrgId?: string;
 }
 
 /** Columns of the pipelines catalog table. */
 export function usePipelineColumns({
-  selectable, selectedIds, onToggleSelect, canWriteRow, onEdit, onDelete,
+  selectable, selectedIds, onToggleSelect, canWriteRow, onEdit, onDelete, parentOrgId,
 }: PipelineColumnOptions): Column<PipelineSummary>[] {
   return useMemo(() => [
     ...(selectable ? [{
@@ -80,6 +85,11 @@ export function usePipelineColumns({
             </Link>
             {p.project && (
               <span className="shrink-0 text-2xs font-mono text-fg-subtle border border-default rounded px-1 py-0.5">{p.project}</span>
+            )}
+            {parentOrgId && p.orgId === parentOrgId && (
+              <span className="shrink-0" title="Shared by your parent organization; read-only here">
+                <Badge color="blue" className="text-2xs">Parent org</Badge>
+              </span>
             )}
           </div>
           {p.description && <div className="text-xs text-fg-muted truncate max-w-md mt-0.5">{p.description}</div>}
@@ -156,5 +166,5 @@ export function usePipelineColumns({
         )
       ),
     },
-  ], [selectable, selectedIds, onToggleSelect, canWriteRow, onEdit, onDelete]);
+  ], [selectable, selectedIds, onToggleSelect, canWriteRow, onEdit, onDelete, parentOrgId]);
 }

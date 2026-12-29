@@ -31,6 +31,7 @@ export {
 } from './catalog-metadata.js';
 export {
   type TemplateInput,
+  type PipelineTemplateSnapshot,
 } from './pipeline-template.js';
 export * from './visibility.js';
 export * from './reserved-tags.js';

@@ -59,9 +59,9 @@ PLATFORM_BASE_URL=https://pipeline.example.com bash bin/load-templates.sh
 bash bin/load-templates.sh --dry-run
 ```
 
-There is no bulk template endpoint — the script POSTs each file — and it defaults to `https://localhost:8443`. A name that already exists comes back as HTTP 409; the loader then finds the system org's template of that name and updates it from the file, so re-running the loader (or `init-platform.sh` with templates on) refreshes the samples.
+There is no bulk template endpoint — the script POSTs each file — and it defaults to `https://localhost:8443`. A name that already exists comes back as HTTP 409; the loader then finds the system org's template of that name and updates it from the file, so re-running the loader (or `init-platform.sh`) refreshes the samples. Before each upload it checks that every plugin the template uses is in the plugin catalog; a template with a missing plugin is skipped and named in the summary, so load the plugins (`LOAD_PLUGINS=y`) and re-run. A sample removed from this folder is not deleted from an installed platform.
 
-> **Tip:** `init-platform.sh` loads the samples for you during [post-deploy setup](aws-deployment.md#post-deploy-steps) (`LOAD_TEMPLATES=y`).
+> **Tip:** `init-platform.sh` loads the samples by default during [post-deploy setup](aws-deployment.md#post-deploy-steps); pass `LOAD_TEMPLATES=n` to skip them.
 
 ### 2. Create the GitHub source token
 

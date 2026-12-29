@@ -131,10 +131,10 @@ export function createReadPipelineRoutes(): Router {
 
     if (!id) return sendBadRequest(res, 'Pipeline ID is required.', ErrorCode.MISSING_REQUIRED_FIELD);
 
-    // findById applies the READ access clause (own private + public + system-org
-    // samples), so no extra public-access gate is needed here — and adding one
-    // would 403 non-sysadmins on the system-org public pipelines that list
-    // returns (system-org content is visible from any org).
+    // findById applies the READ access clause (own org's rungs, plus a team's
+    // parent-org public pipelines), so no extra public-access gate is needed
+    // here — and adding one would 403 non-sysadmins on the parent-org public
+    // pipelines that list returns.
     // Org → team hierarchy: also fetch the parent's public pipelines by id
     // (mirrors the list path). No-op for root orgs (claim absent).
     const parentOrgId = req.user?.parentOrganizationId;

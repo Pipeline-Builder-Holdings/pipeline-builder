@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * load-templates.sh refreshes samples that already exist.
+ * load-templates.sh refreshes samples that already exist, and skips samples
+ * whose plugins the catalog does not hold.
  *
  * Re-running init-platform must leave the system org's samples matching the
  * files in deploy/samples/templates, so a fixed template reaches an installed
- * platform without a manual edit. The script runs for real here, against a fake
- * `curl` on PATH that answers 409 to every create and records each call.
+ * platform without a manual edit. Templates load by default but plugins do not,
+ * so a sample whose plugins are missing is skipped rather than seeded broken.
+ * The script runs for real here, against a fake `curl` on PATH that answers 409
+ * to every create and records each call.
  */
 
 import { spawnSync } from 'child_process';
@@ -29,8 +32,11 @@ const sampleNames = readdirSync(TEMPLATES_DIR)
  * requested name three times: in another org, in the system org (the one to
  * refresh) and as a longer name the substring filter also matches. With
  * `listMatches=false` the list holds no system-org row of that exact name.
+ *
+ * A plugin lookup (GET /api/plugins) answers per `plugins`: `all` finds every
+ * plugin, `none-of:<name>` finds every plugin but that one, `down` answers a body that is not JSON.
  */
-function runLoader(listMatches: boolean): { status: number | null; out: string; calls: string[] } {
+function runLoader(listMatches: boolean, plugins = 'all'): { status: number | null; out: string; calls: string[] } {
   const dir = mkdtempSync(join(tmpdir(), 'load-templates-'));
   const log = join(dir, 'calls.log');
   const curl = join(dir, 'curl');
@@ -46,6 +52,15 @@ for a in "$@"; do
   prev="$a"
 done
 printf '%s %s %s\\n' "$method" "$url" "$name" >> "${log}"
+case "$url" in
+  */api/plugins)
+    case "${plugins}" in
+      all) jq -n --arg n "$name" '{data:{plugins:[{name:$n}]}}' ;;
+      down) printf 'upstream unavailable' ;;
+      none-of:*) if [ "$name" = "${plugins.replace(/^none-of:/, '')}" ]; then jq -n '{data:{plugins:[]}}'; else jq -n --arg n "$name" '{data:{plugins:[{name:$n}]}}'; fi ;;
+    esac
+    exit 0 ;;
+esac
 case "$method" in
   POST) printf 409 ;;
   PUT)  jq -e '.visibility == "public" and (.props | type == "object")' "\${body#@}" >/dev/null && printf 200 || printf 400 ;;
@@ -96,5 +111,27 @@ describe('load-templates.sh on a platform that already has the samples', () => {
     expect(status).toBe(1);
     expect(calls.some(c => c.startsWith('PUT '))).toBe(false);
     expect(out).toContain('no system-org template named');
+  });
+});
+
+describe('load-templates.sh checks each sample\'s plugins first', () => {
+  it('skips a sample whose plugin the catalog does not hold, and names it', () => {
+    // git-secrets is in every sample but spring-boot-java.
+    const { status, out, calls } = runLoader(true, 'none-of:git-secrets');
+
+    expect(status).toBe(0);
+    const puts = calls.filter(c => c.startsWith('PUT '));
+    expect(puts).toEqual(['PUT https://platform.test/api/pipeline-templates/sys:spring-boot-java']);
+    expect(out).toContain('SKIP (plugins not in the catalog: git-secrets@');
+    expect(out).toMatch(new RegExp(`Skipped:\\s+${sampleNames.length - 1}`));
+    expect(out).toContain('LOAD_PLUGINS=y');
+  });
+
+  it('uploads anyway, with a warning, when the catalog cannot be asked', () => {
+    const { status, out, calls } = runLoader(true, 'down');
+
+    expect(status).toBe(0);
+    expect(calls.filter(c => c.startsWith('PUT ')).length).toBe(sampleNames.length);
+    expect(out).toContain('could not check this template');
   });
 });

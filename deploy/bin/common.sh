@@ -943,18 +943,19 @@ MANAGED_TOOLCHAIN_PLUGINS="pipeline-bootstrap cdk-synth"
 TOOLCHAIN_CATEGORY="toolchain"
 
 # ---------------------------------------------------------------------------
-# prompt_toggle <varname> <prompt-text> — resolve a y/n toggle. An env-set value
-#   (automation) is honored as-is; otherwise prompt on a TTY; otherwise default "n".
+# prompt_toggle <varname> <prompt-text> [default] — resolve a y/n toggle. An env-set
+#   value (automation) is honored as-is; otherwise prompt on a TTY; an empty answer
+#   or no TTY takes [default] ("n" when omitted).
 #   Sets the named variable in place — no eval (indirect read `${!var}` + printf -v).
 # ---------------------------------------------------------------------------
 prompt_toggle() {
-  local _var="$1" _prompt="$2" _val
+  local _var="$1" _prompt="$2" _default="${3:-n}" _val
   _val="${!_var:-}"                       # bash indirect read (no eval)
   if [ -z "$_val" ] && [ -t 0 ]; then
     printf '%s ' "$_prompt"
     read -r _val
   fi
-  printf -v "$_var" '%s' "${_val:-n}"
+  printf -v "$_var" '%s' "${_val:-$_default}"
 }
 
 # ---------------------------------------------------------------------------

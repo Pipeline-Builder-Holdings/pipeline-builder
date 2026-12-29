@@ -32,6 +32,18 @@ export function pipelineTemplatesApi(core: ApiCore) {
       );
     },
 
+    /**
+     * For each template, the plugins it references that this org can't resolve
+     * (not installed, unavailable): the catalog card's "needs N plugins". One
+     * call per page of cards (at most 50 ids); a template that couldn't be
+     * checked is absent.
+     */
+    checkPipelineTemplatePlugins: async (ids: string[]) => {
+      return core.request<ApiResponse<{ checks: Record<string, { missing: string[] }> }>>(
+        `/api/pipeline-templates/plugin-check${buildQuery({ ids: ids.join(',') })}`,
+      );
+    },
+
     /** Fetch a single template by id (full record, incl. props + inputs). */
     getPipelineTemplate: async (id: string) => {
       return core.request<ApiResponse<{ template: PipelineTemplate }>>(`/api/pipeline-templates/${encodeURIComponent(id)}`);

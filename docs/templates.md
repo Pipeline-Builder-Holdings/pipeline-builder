@@ -599,6 +599,10 @@ From the CLI, `pipeline-manager template instantiate --name <template> --project
 
 New templates start `private`, so you can iterate before sharing. Moving one to `public` needs `templates:publish` — a caller without it is clamped to `org` rather than silently dropped back to a draft. The shared **system catalog** across all orgs is a superadmin action from the system org.
 
+**My templates and Catalog** — the Templates page has two tabs. **My templates** lists your organization's templates (your drafts and the ones shared with your org), with edit, delete and Recently deleted. **Catalog** lists the templates other organizations share with you: the platform's starters (badged *System*) and, for a team, its parent organization's public templates (*Parent org*). Catalog cards are read-only: *Use template* creates a pipeline from one, and *Duplicate to my templates* copies it into your organization as a private draft you can change. An organization with no templates of its own opens on the Catalog. Search and the category filter narrow the active tab. The API behind the tabs is `GET /api/pipeline-templates?scope=own|catalog`. A caller in the system org owns the catalog, so it has only My templates.
+
+The platform's starters are the samples in `deploy/samples/templates`, loaded by `init-platform.sh` by default (`LOAD_TEMPLATES=n` skips them). The loader skips any sample whose plugins are not in the plugin catalog, so load plugins first (see [Samples](samples.md)).
+
 ---
 
 **Related docs:** [Metadata Keys](metadata-keys.md) | [CDK Usage](cdk-usage.md) | [Plugin Catalog](plugins/README.md) | [API Reference](api-reference.md)

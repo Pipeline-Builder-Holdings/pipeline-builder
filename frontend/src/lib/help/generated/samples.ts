@@ -1,6 +1,6 @@
 // GENERATED FROM docs/samples.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 636ae6300589200695c43ce89ea5f195bcceb70ab9ea9c3dfb1046c1432910f1
+// SOURCE-SHA256: 35d1cf603f9a4c40bd5abd02d4e9f2fb51d0a0ec3b0d6991b088a058edd9b4a0
 // SPDX-License-Identifier: Apache-2.0
 import { FolderGit2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -117,11 +117,11 @@ export const samplesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "There is no bulk template endpoint — the script POSTs each file — and it defaults to https://localhost:8443. A name that already exists comes back as HTTP 409; the loader then finds the system org's template of that name and updates it from the file, so re-running the loader (or init-platform.sh with templates on) refreshes the samples."
+          "content": "There is no bulk template endpoint — the script POSTs each file — and it defaults to https://localhost:8443. A name that already exists comes back as HTTP 409; the loader then finds the system org's template of that name and updates it from the file, so re-running the loader (or init-platform.sh) refreshes the samples. Before each upload it checks that every plugin the template uses is in the plugin catalog; a template with a missing plugin is skipped and named in the summary, so load the plugins (LOAD_PLUGINS=y) and re-run. A sample removed from this folder is not deleted from an installed platform."
         },
         {
           "type": "note",
-          "content": "Tip: init-platform.sh loads the samples for you during post-deploy setup (LOAD_TEMPLATES=y)."
+          "content": "Tip: init-platform.sh loads the samples by default during post-deploy setup; pass LOAD_TEMPLATES=n to skip them."
         },
         {
           "type": "text",

@@ -1,12 +1,12 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { AppError, extractDbError, ErrorCode, createLogger, errorMessage, requirePermission, sendBadRequest, sendError, sendInternalError, sendSuccess, validateBody, PipelineCreateSchema, audited, proposable } from '@pipeline-builder/api-core';
+import { AppError, extractDbError, ErrorCode, createLogger, errorMessage, requirePermission, sendBadRequest, sendEntityNotFound, sendError, sendInternalError, sendSuccess, validateBody, PipelineCreateSchema, audited, proposable } from '@pipeline-builder/api-core';
 import type { QuotaService, Visibility } from '@pipeline-builder/api-core';
 import { createAuthenticatedWithOrgRoute, withQuotaReservation, withRoute } from '@pipeline-builder/api-server';
 import { describeDeployAttribution, describeOperationsMetadata, previewStructure } from '@pipeline-builder/pipeline-core';
 import { Router } from 'express';
-import { createElectionRefusal, createOnePipeline, pluginWarningsField, preparePipelineCreate, validatePipelineWrite } from '../helpers/pipeline-write.js';
+import { createElectionRefusal, createOnePipeline, pluginWarningsField, preparePipelineCreate, resolveCreationProvenance, validatePipelineWrite } from '../helpers/pipeline-write.js';
 
 const logger = createLogger('create-pipeline');
 
@@ -68,6 +68,11 @@ export function createCreatePipelineRoutes( quotaService: QuotaService,
       const electionRejection = await createElectionRefusal(body, prepared, orgId, req.user?.parentOrganizationId);
       if (electionRejection) return sendError(res, electionRejection.status, electionRejection.message, electionRejection.code);
 
+      // How it came to exist; a `templateId` must name a template the caller
+      // may read (404 otherwise, before any quota is reserved).
+      const provenance = await resolveCreationProvenance(body, orgId, req.user?.parentOrganizationId);
+      if (!provenance) return sendEntityNotFound(res, 'Template');
+
       // The reservation's minted service token also authenticates the downstream
       // compliance call: the caller's bearer may carry only end-user scopes that
       // service-to-service authorization rejects. The slot is reserved atomically
@@ -77,7 +82,7 @@ export function createCreatePipelineRoutes( quotaService: QuotaService,
       }, async (slot) => {
         ctx.log('INFO', 'Pipeline creation request received', { project: prepared.project, organization: prepared.organization });
 
-        const outcome = await createOnePipeline(req, body, prepared, { orgId, userId, serviceAuth: slot.serviceAuth, upsert });
+        const outcome = await createOnePipeline(req, body, prepared, { orgId, userId, serviceAuth: slot.serviceAuth, upsert, provenance });
 
         if (outcome.status === 'blocked') {
           ctx.log('WARN', 'Pipeline creation blocked by compliance', {

@@ -44,7 +44,8 @@ import { validatePipelineTemplates } from '../helpers/pipeline-template-validato
 import { pipelineSourceRefusal } from '../helpers/pipeline-write.js';
 import { checkStepFailureBehaviors, formatContractViolations } from '../helpers/plugin-contract-check.js';
 import { checkPipelinePlugins, type PluginWarning } from '../helpers/plugin-save-check.js';
-import { withoutToolchainPin } from '../helpers/template-props.js';
+import { templateBodyChanged, withoutToolchainPin } from '../helpers/template-props.js';
+import { pipelineService } from '../services/pipeline-service.js';
 import { pipelineTemplateService } from '../services/pipeline-template-service.js';
 
 /**
@@ -123,6 +124,10 @@ function canReassignOwner(req: { user?: { isAdmin?: boolean; isSuperAdmin?: bool
  * (`templates:write`), and instantiate a template into a concrete pipeline
  * `props` a developer can then create through the normal pipeline-create path.
  */
+/** Most templates one `GET /pipeline-templates/plugin-check` asks about (a page of cards). */
+const PLUGIN_CHECK_MAX = 50;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function createPipelineTemplateRoutes(): Router {
   const router: Router = Router();
 
@@ -139,8 +144,11 @@ export function createPipelineTemplateRoutes(): Router {
     // from the request's tenant context — never from the query string.
     const result = await pipelineTemplateService.findPaginated(filter.value, orgId, { limit, offset, sortBy, sortOrder, includeTotal }, parentOrgId);
 
+    // Each template's "used by N pipelines" in the caller's org (0 when none).
+    const usage = await pipelineService.countByTemplate(result.data.map((t) => t.id), orgId);
+
     ctx.log('COMPLETED', 'Listed pipeline templates', { count: result.data.length });
-    return sendPaginatedNested(res, 'templates', result.data.map(r => normalizeArrayFields(r, ['keywords'])), {
+    return sendPaginatedNested(res, 'templates', result.data.map(r => ({ ...normalizeArrayFields(r, ['keywords']), usageCount: usage[r.id] ?? 0 })), {
       total: result.total, limit: result.limit, offset: result.offset, hasMore: result.hasMore, nextCursor: result.nextCursor,
     });
   }));
@@ -161,6 +169,40 @@ export function createPipelineTemplateRoutes(): Router {
     return sendSuccess(res, 200, { templates: visible.map(r => normalizeArrayFields(r, ['keywords'])) });
   }));
 
+  // GET /pipeline-templates/plugin-check?ids=a,b — for each template, the plugins
+  // it references that THIS org can't resolve (not installed, unavailable,
+  // unknown), as instantiate would find them: the catalog card's "needs N
+  // plugins" before anyone fills in an input. One call per page of cards (at most
+  // PLUGIN_CHECK_MAX ids). A template the caller can't read, or whose check
+  // fails, is left out (the card then says nothing). Registered BEFORE `/:id`.
+  router.get('/plugin-check', ...createAuthenticatedWithOrgRoute(), requirePermission('templates:read'), withRoute(async ({ req, res, ctx, orgId }) => {
+    const raw = req.query.ids;
+    if (typeof raw !== 'string' || raw.length === 0) return sendBadRequest(res, 'ids is required (comma-separated template ids).', ErrorCode.MISSING_REQUIRED_FIELD);
+    const ids = [...new Set(raw.split(',').map((s) => s.trim()).filter(Boolean))];
+    if (ids.length > PLUGIN_CHECK_MAX) return sendBadRequest(res, `At most ${PLUGIN_CHECK_MAX} ids.`, ErrorCode.VALIDATION_ERROR);
+    if (ids.some((id) => !UUID_PATTERN.test(id))) return sendBadRequest(res, 'ids must be template ids.', ErrorCode.VALIDATION_ERROR);
+
+    const parentOrgId = req.user?.parentOrganizationId;
+    const templates = (await Promise.all(ids.map((id) => pipelineTemplateService.findById(id, orgId, parentOrgId))))
+      .filter((t): t is NonNullable<typeof t> => t !== null);
+    const checks: Record<string, { missing: string[] }> = {};
+    await Promise.all(templates.map(async (t) => {
+      try {
+        const check = await checkPipelinePlugins(withoutToolchainPin(t.props), orgId, parentOrgId);
+        const missing = new Set<string>([
+          ...check.unresolved.map((u) => u.plugin),
+          ...check.refusals.filter((v) => v.refusal).map((v) => v.plugin),
+        ]);
+        checks[t.id] = { missing: [...missing].sort() };
+      } catch (err) {
+        ctx.log('WARN', 'Template plugin check failed', { id: t.id, error: errorMessage(err) });
+      }
+    }));
+
+    ctx.log('COMPLETED', 'Checked template plugins', { asked: ids.length, checked: Object.keys(checks).length });
+    return sendSuccess(res, 200, { checks });
+  }));
+
   // GET /pipeline-templates/:id
   router.get('/:id', ...createAuthenticatedWithOrgRoute(), requirePermission('templates:read'), withRoute(async ({ req, res, ctx, orgId }) => {
     const id = getParam(req.params, 'id');
@@ -168,9 +210,10 @@ export function createPipelineTemplateRoutes(): Router {
 
     const result = await pipelineTemplateService.findById(id, orgId, req.user?.parentOrganizationId);
     if (!result) return sendEntityNotFound(res, 'Template');
+    const usage = await pipelineService.countByTemplate([result.id], orgId);
 
     ctx.log('COMPLETED', 'Retrieved pipeline template', { id: result.id });
-    return sendSuccess(res, 200, { template: normalizeArrayFields(result, ['keywords']) });
+    return sendSuccess(res, 200, { template: { ...normalizeArrayFields(result, ['keywords']), usageCount: usage[result.id] ?? 0 } });
   }));
 
   // POST /pipeline-templates/:id/instantiate — render a template into pipeline props.
@@ -354,13 +397,14 @@ export function createPipelineTemplateRoutes(): Router {
       }
     }
 
+    const nextProps = withoutToolchainPin(body.props);
     const updateData: Record<string, unknown> = {
       ...pickDefined({
         name: body.name,
         description: body.description,
         keywords: body.keywords,
         category: body.category,
-        props: withoutToolchainPin(body.props),
+        props: nextProps,
         inputs: body.inputs,
         isActive: body.isActive,
         lifecycle: body.lifecycle,
@@ -371,6 +415,10 @@ export function createPipelineTemplateRoutes(): Router {
       // Ownership reassignment is admin-only.
       ...(canReassignOwner(req) ? pickDefined({ ownerId: body.ownerId, ownerType: body.ownerType }) : {}),
       ...(body.visibility !== undefined ? { visibility: resolveVisibility(req, body.visibility, 'templates:publish') } : {}),
+      // A new version only when the body a pipeline is made from changes: the
+      // seeder re-PUTs every sample on each run, and an unchanged body must not
+      // tell every pipeline made from it that the template moved on.
+      ...(templateBodyChanged(existing, nextProps, body.inputs) ? { version: (existing.version ?? 1) + 1 } : {}),
     };
 
     // A stale `expectedUpdatedAt` makes the service throw ConcurrencyConflictError → 412.

@@ -69,7 +69,7 @@ export function PipelineRunsTab({ data, canEdit, canceling, cancelTarget, onCanc
         onClick={() => onCancel(ex.execution_id)}
         disabled={!canEdit || (canceling && cancelTarget === ex.execution_id)}
         className={`inline-flex items-center gap-1.5 text-xs disabled:opacity-50 disabled:cursor-not-allowed max-sm:w-full ${TAP_TARGET}`}
-        title={canEdit ? 'Cancel this execution' : 'Read-only (public catalog entry)'}
+        title={canEdit ? 'Cancel this execution' : 'Read-only: you cannot run or stop this pipeline'}
       >
         {canceling && cancelTarget === ex.execution_id ? <LoadingSpinner size="sm" /> : <Ban className="w-3.5 h-3.5" />}
         Cancel

@@ -284,3 +284,53 @@ describe('buildIdCondition - array ids', () => {
     expect(buildIdCondition(schema.pipeline.id, null)).toBeNull();
   });
 });
+
+// `scope` splits the visible set into the Templates page's two tabs: `own` keeps
+// only the own-org branch, `catalog` only other orgs' public rows. Both narrow;
+// neither ever widens what the caller may see.
+describe('AccessControlQueryBuilder - scope', () => {
+  const dialect = new PgDialect();
+  const SYSTEM = '000000000000000000000001';
+  const render = (filter: Record<string, unknown>, orgId?: string, parentOrgId?: string) =>
+    builder.buildCommonConditions({ viewerUserId: 'user-1', ...filter }, orgId, parentOrgId)
+      .map((c) => dialect.sqlToQuery(c));
+
+  it('own: the caller\'s org only, drafts rung intact, no system or parent rows', () => {
+    const [{ sql: text, params }] = render({ scope: 'own' }, ORG_ID, 'parent-org');
+    expect(params).toContain(ORG_ID.toLowerCase());
+    expect(params).toContain('user-1');
+    expect(params).not.toContain(SYSTEM);
+    expect(params).not.toContain('parent-org');
+    expect(params).not.toContain('public');
+    expect(text.toLowerCase()).toContain('<>');
+  });
+
+  it('catalog: public rows of the system and parent orgs, never the caller\'s own', () => {
+    const [{ params }] = render({ scope: 'catalog' }, ORG_ID, 'parent-org');
+    expect(params).toEqual(expect.arrayContaining(['public', SYSTEM, 'parent-org']));
+    expect(params).not.toContain(ORG_ID.toLowerCase());
+    expect(params).not.toContain('user-1');
+  });
+
+  it('catalog for a caller in the system org: nothing (it owns that catalog)', () => {
+    const [{ sql: text, params }] = render({ scope: 'catalog' }, SYSTEM);
+    expect(text.toLowerCase()).toBe('false');
+    expect(params).toEqual([]);
+  });
+
+  it('catalog for a system-org team: only its parent\'s public rows', () => {
+    const [{ params }] = render({ scope: 'catalog' }, 'team-org', SYSTEM);
+    expect(params).toEqual(['public', SYSTEM]);
+  });
+
+  it('own for an anonymous caller: nothing', () => {
+    const texts = render({ scope: 'own' }).map((q) => q.sql.toLowerCase());
+    expect(texts).toContain('false');
+  });
+
+  it('absent: the same single OR as before', () => {
+    expect(render({}, ORG_ID, 'parent-org').length).toBe(render({ scope: 'own' }, ORG_ID, 'parent-org').length);
+    const [{ params }] = render({}, ORG_ID, 'parent-org');
+    expect(params).toEqual(expect.arrayContaining([ORG_ID.toLowerCase(), 'user-1', 'public', SYSTEM, 'parent-org']));
+  });
+});

@@ -15,15 +15,19 @@ import type { ListingView } from '@/types/ecosystem';
 export function usePluginLookups(isAuthenticated: boolean, canPublish: boolean) {
   // Plugin usage counts (how many of the org's pipelines reference each plugin).
   // Non-blocking — on failure the "Used by" badge just doesn't render.
+  // The same read carries the templates (the org's and the catalog's) that
+  // reference each plugin.
   const { data: usageData } = useFetch(async () => {
-    if (!isAuthenticated) return {};
+    if (!isAuthenticated) return { counts: {}, templateCounts: {} };
     try {
-      return (await api.getPluginUsage()).data?.counts ?? {};
+      const data = (await api.getPluginUsage()).data;
+      return { counts: data?.counts ?? {}, templateCounts: data?.templateCounts ?? {} };
     } catch {
-      return {};
+      return { counts: {}, templateCounts: {} };
     }
   }, [isAuthenticated]);
-  const pluginUsage = useMemo(() => usageData ?? {}, [usageData]);
+  const pluginUsage = useMemo(() => usageData?.counts ?? {}, [usageData]);
+  const templateUsage = useMemo(() => usageData?.templateCounts ?? {}, [usageData]);
 
   // Plugins whose names override something this org would otherwise resolve:
   // a catalog LISTING, or — for a team — the PARENT ORG's plugin of the same
@@ -74,5 +78,5 @@ export function usePluginLookups(isAuthenticated: boolean, canPublish: boolean) 
     return m;
   }, [ownListings]);
 
-  return { pluginUsage, shadowedById, listedVersions };
+  return { pluginUsage, templateUsage, shadowedById, listedVersions };
 }

@@ -460,9 +460,11 @@ export function pluginsApi(core: ApiCore) {
 
     /** Counts pipelines (in caller's org) that reference each plugin, keyed by
      *  the REFERENCE: `name` for unqualified references, `publisher/name` for
-     *  qualified ones (see `pluginUsageKey`). Zero-usage plugins are absent. */
+     *  qualified ones (see `pluginUsageKey`). Zero-usage plugins are absent.
+     *  `templateCounts` is the same for the templates the caller can see (their
+     *  org's and the catalog's). */
     getPluginUsage: async () => {
-      return core.request<ApiResponse<{ counts: Record<string, number>; versions: PluginVersionUsage[] }>>('/api/plugins/plugin-usage');
+      return core.request<ApiResponse<{ counts: Record<string, number>; templateCounts?: Record<string, number>; versions: PluginVersionUsage[] }>>('/api/plugins/plugin-usage');
     },
 
     // ============================================

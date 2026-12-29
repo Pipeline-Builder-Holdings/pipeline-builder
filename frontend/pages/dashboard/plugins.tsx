@@ -119,7 +119,7 @@ export default function PluginsPage() {
   const { favorites, toggle: handleToggleFavorite } = useFavorites(user?.id, user?.organizationId);
 
   // Usage counts, shadowing, and the org's own listings (all non-blocking).
-  const { pluginUsage, shadowedById, listedVersions } = usePluginLookups(isAuthenticated, canPublish);
+  const { pluginUsage, templateUsage, shadowedById, listedVersions } = usePluginLookups(isAuthenticated, canPublish);
 
   // ── Data ──
 
@@ -199,6 +199,7 @@ export default function PluginsPage() {
     favorites,
     onToggleFavorite: handleToggleFavorite,
     usage: pluginUsage,
+    templateUsage,
     shadowed: shadowedById,
     canWriteRow,
     showRegistryLink: isSuperAdmin,
@@ -272,6 +273,7 @@ export default function PluginsPage() {
           <CatalogTab
             canInstall={canInstall}
             usage={pluginUsage}
+            templateUsage={templateUsage}
             initialQuery={typeof router.query.q === 'string' ? router.query.q : ''}
           />
         )}
